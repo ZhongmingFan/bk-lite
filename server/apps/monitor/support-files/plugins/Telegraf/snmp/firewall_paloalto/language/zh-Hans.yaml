@@ -1,6 +1,6 @@
 Firewall Palo Alto SNMP:
   name: Palo Alto（Telegraf）
-  desc: 面向 Palo Alto 防火墙的 SNMP 监控模板，可采集运行时长、CPU 使用率、内存使用率、会话/连接数、接口流量（企业号 PEN 25461）。
+  desc: 面向 Palo Alto 防火墙，采集运行时长、处理器与内存占用、连接规模、接口流量，以及高可用模式和本端、对端状态。
 monitor_object:
   Firewall: 防火墙
 monitor_object_type:
@@ -98,8 +98,25 @@ monitor_object_metric:
         VPN 中断，影响站点间互联。
     firewall_ha_mode:
       name: 高可用模式
-      desc: 该指标报告 FortiGate 防火墙的高可用模式（FORTINET-FORTIGATE-MIB fgHaSystemMode）：独立、双活或主备。可用于确认设备是否处于预期的
-        HA 拓扑。
+      desc: 本机高可用工作方式，包括关闭、主备和双活，用于核对设备是否处于预期拓扑。
+    paloalto_ha_mode:
+      name: 高可用模式
+      desc: 本机高可用工作方式原文，包括关闭、主备和双活。
+    paloalto_ha_state:
+      name: 本机高可用状态
+      desc: 本机当前的高可用运行状态原文。
+    paloalto_ha_peer_state:
+      name: 对端高可用状态
+      desc: 高可用对端当前的运行状态原文。
+    paloalto_ha_configured:
+      name: 高可用配置
+      desc: 本机是否已启用高可用，便于按拓扑统计设备。
+    paloalto_ha_local_ok:
+      name: 本机高可用健康
+      desc: 高可用启用后，本机是否仍可承担当前角色。
+    paloalto_ha_peer_ok:
+      name: 对端高可用健康
+      desc: 高可用启用后，对端是否仍可承担当前角色。
     interface_ifHCInOctets:
       name: 接口接收流量速率(HC)
       desc: 该指标表示过去 5 分钟内接收字节数的平均速率，单位为字节每秒，基于 64 位 ifHCInOctets 计数器，在高速接口上不会回绕。

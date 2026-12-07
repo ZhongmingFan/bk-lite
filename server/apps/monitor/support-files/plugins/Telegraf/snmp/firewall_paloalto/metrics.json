@@ -2,7 +2,7 @@
   "collector": "Telegraf",
   "collect_type": "snmp_paloalto",
   "plugin": "Firewall Palo Alto SNMP",
-  "plugin_desc": "SNMP monitoring template for Palo Alto firewall. It reports uptime, CPU utilization, memory utilization, sessions/connections, and interface traffic (enterprise PEN 25461).",
+  "plugin_desc": "Monitors a Palo Alto firewall, including uptime, processor and memory use, connection load, interface traffic, and high-availability mode with local and peer state.",
   "support_collect_detect": true,
   "status_query": "any({instance_type='firewall', collect_type='snmp_paloalto'}) by (instance_id)",
   "instance_fact_bindings": [{"fact":"asset.ip","value_type":"ip","resolver":"input","options":{"field":"ip"}}],
@@ -172,6 +172,138 @@
         "instance_id"
       ],
       "description": "This metric reports the number of active ICMP sessions tracked by the Palo Alto firewall (PAN-COMMON-MIB panSessionActiveICMP)."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "paloalto_ha_mode",
+      "query": "paloalto_ha_mode{instance_type='firewall', collect_type='snmp_paloalto', __$labels__}",
+      "display_name": "HA Mode",
+      "data_type": "Number",
+      "unit": "none",
+      "dimensions": [
+        {
+          "name": "ha_mode",
+          "description": "HA mode"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Reported high-availability mode of this firewall, including disabled, active-passive, and active-active."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "paloalto_ha_state",
+      "query": "paloalto_ha_state{instance_type='firewall', collect_type='snmp_paloalto', __$labels__}",
+      "display_name": "Local HA State",
+      "data_type": "Number",
+      "unit": "none",
+      "dimensions": [
+        {
+          "name": "ha_state",
+          "description": "Local HA state"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Reported high-availability state of this firewall."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "paloalto_ha_peer_state",
+      "query": "paloalto_ha_peer_state{instance_type='firewall', collect_type='snmp_paloalto', __$labels__}",
+      "display_name": "Peer HA State",
+      "data_type": "Number",
+      "unit": "none",
+      "dimensions": [
+        {
+          "name": "ha_peer_state",
+          "description": "Peer HA state"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Reported high-availability state of the peer firewall."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "paloalto_ha_configured",
+      "query": "paloalto_ha_configured{instance_type='firewall', collect_type='snmp_paloalto', __$labels__}",
+      "display_name": "HA Configuration",
+      "data_type": "Number",
+      "unit": "none",
+      "dimensions": [
+        {
+          "name": "ha_mode",
+          "description": "HA mode"
+        },
+        {
+          "name": "ha_state",
+          "description": "Local HA state"
+        },
+        {
+          "name": "ha_peer_state",
+          "description": "Peer HA state"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Whether high availability is enabled on this firewall, for inventory and aggregation."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "paloalto_ha_local_ok",
+      "query": "paloalto_ha_local_ok{instance_type='firewall', collect_type='snmp_paloalto', __$labels__}",
+      "display_name": "Local HA Health",
+      "data_type": "Number",
+      "unit": "none",
+      "dimensions": [
+        {
+          "name": "ha_mode",
+          "description": "HA mode"
+        },
+        {
+          "name": "ha_state",
+          "description": "Local HA state"
+        },
+        {
+          "name": "ha_peer_state",
+          "description": "Peer HA state"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Whether this firewall can still serve its role after high availability is enabled."
+    },
+    {
+      "metric_group": "Firewall",
+      "name": "paloalto_ha_peer_ok",
+      "query": "paloalto_ha_peer_ok{instance_type='firewall', collect_type='snmp_paloalto', __$labels__}",
+      "display_name": "Peer HA Health",
+      "data_type": "Number",
+      "unit": "none",
+      "dimensions": [
+        {
+          "name": "ha_mode",
+          "description": "HA mode"
+        },
+        {
+          "name": "ha_state",
+          "description": "Local HA state"
+        },
+        {
+          "name": "ha_peer_state",
+          "description": "Peer HA state"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Whether the peer can still serve its role after high availability is enabled."
     },
     {
       "metric_group": "Status",

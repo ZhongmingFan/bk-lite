@@ -1,6 +1,6 @@
 Firewall Palo Alto SNMP:
   name: Palo Alto (Telegraf)
-  desc: "SNMP monitoring template for Palo Alto firewall. It reports uptime, CPU utilization, memory utilization, sessions/connections, and interface traffic (enterprise PEN 25461)."
+  desc: "Monitors a Palo Alto firewall, including uptime, processor and memory use, connection load, interface traffic, and high-availability mode with local and peer state."
 monitor_object:
   Firewall: Firewall
 monitor_object_type:
@@ -141,9 +141,30 @@ monitor_object_metric:
         drop may indicate a VPN outage affecting site-to-site connectivity.
     firewall_ha_mode:
       name: HA Mode
-      desc: This metric reports the high-availability mode of the FortiGate firewall
-        (FORTINET-FORTIGATE-MIB fgHaSystemMode) as standalone, active-active or active-passive.
-        It helps confirm whether the expected HA topology is in effect.
+      desc: High-availability mode of this firewall, reported as disabled, active-passive,
+        or active-active, to confirm the expected topology.
+    paloalto_ha_mode:
+      name: HA Mode
+      desc: Reported high-availability mode of this firewall, including disabled,
+        active-passive, and active-active.
+    paloalto_ha_state:
+      name: Local HA State
+      desc: Reported high-availability state of this firewall.
+    paloalto_ha_peer_state:
+      name: Peer HA State
+      desc: Reported high-availability state of the peer firewall.
+    paloalto_ha_configured:
+      name: HA Configuration
+      desc: Whether high availability is enabled on this firewall, for inventory
+        and aggregation.
+    paloalto_ha_local_ok:
+      name: Local HA Health
+      desc: Whether this firewall can still serve its role after high availability
+        is enabled.
+    paloalto_ha_peer_ok:
+      name: Peer HA Health
+      desc: Whether the peer can still serve its role after high availability is
+        enabled.
     interface_ifHCInOctets:
       name: Interface Incoming Traffic Rate (HC)
       desc: This metric indicates the average rate of bytes received over the past

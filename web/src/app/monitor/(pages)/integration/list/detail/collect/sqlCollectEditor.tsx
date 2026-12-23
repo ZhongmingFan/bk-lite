@@ -381,6 +381,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
 
   const setDebugModal = (open: boolean) => {
     setDebugModalOpen(open);
+    if (open) {
+      setDebugConn((current) => (current ? { ...current, username: '', password: '' } : current));
+    }
     try {
       localStorage.setItem(SQL_DEBUG_MODAL_PREFIX + pluginId, open ? '1' : '0');
     } catch {
@@ -538,7 +541,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     host: remembered.host || '',
     port: remembered.port || defaultPort,
     database: remembered.database || '',
-    username: remembered.username || '',
+    username: '',
     password: '',
     credentialId: remembered.credentialId || '',
     running: false,
@@ -919,7 +922,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                               pagination={false}
                               rowKey="key"
                               dataSource={rows}
-                              scroll={{ x: 1100 }}
+                              tableLayout="fixed"
                               columns={[
                                 {
                                   title: t('monitor.integrations.sqlValueColumn'),
@@ -1067,6 +1070,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       open={debugModalOpen}
                       width={720}
                       centered
+                      styles={{ body: { overflowX: 'hidden', maxWidth: '100%' } }}
                       footer={null}
                       maskClosable={false}
                       onCancel={() => setDebugModal(false)}
@@ -1187,12 +1191,14 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                     <>
                                       <label className="block min-w-0">
                                         <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugUsername')}</div>
-                                        <Input value={conn.username} onChange={(event) => patchConn({ username: event.target.value })} />
+                                        <Input value={conn.username} autoComplete="off" name="custom-sql-debug-username" onChange={(event) => patchConn({ username: event.target.value })} />
                                       </label>
                                       <label className="block min-w-0">
                                         <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPassword')}</div>
                                         <Input.Password
                                           value={conn.password}
+                                          autoComplete="new-password"
+                                          name="custom-sql-debug-password"
                                           onChange={(event) => patchConn({ password: event.target.value })}
                                         />
                                       </label>
@@ -1342,9 +1348,11 @@ const DebugResultBlock = ({
             })}
           </div>
           {columns.length ? (
+            <div className="max-w-full overflow-x-auto">
             <Table
               size="small"
               pagination={false}
+              scroll={{ x: 'max-content' }}
               rowKey={(_, index) => String(index)}
               dataSource={rows.slice(0, 5).map((row, index) => {
                 const record: Record<string, any> = { key: index };
@@ -1359,6 +1367,7 @@ const DebugResultBlock = ({
                 render: (value: any) => (value === null || value === undefined ? '' : String(value))
               }))}
             />
+            </div>
           ) : null}
         </div>
       )}

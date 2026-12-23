@@ -372,7 +372,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         metric_id: (metric.metric_id || '').trim(),
         value_column: (metric.value_column || '').trim(),
         metric_type: metric.metric_type || 'gauge',
-        display_name: (metric.display_name || '').trim(),
+        display_name: '',
         help: (metric.help || '').trim(),
         unit: unitLeaf(metric.unit)
       }))
@@ -775,10 +775,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         {(metricFields, metricOps) => (
                           <div>
                             <div className="overflow-x-auto">
-                              <div className="grid min-w-[960px] grid-cols-[1.1fr_1.1fr_1.1fr_0.9fr_0.9fr_1.4fr_64px] gap-2 border-b border-[var(--color-border)] pb-2 text-[13px] text-[var(--color-text-2)]">
+                              <div className="grid min-w-[860px] grid-cols-[1.2fr_1.2fr_1.2fr_1fr_1.6fr_64px] gap-2 border-b border-[var(--color-border)] pb-2 text-[13px] text-[var(--color-text-2)]">
                                 <div>{t('monitor.integrations.sqlValueColumn')}</div>
                                 <div>{t('monitor.integrations.sqlMetricId')}</div>
-                                <div>{t('monitor.integrations.sqlDisplayName')}</div>
                                 <div>{t('monitor.integrations.sqlMetricType')}</div>
                                 <div>{t('monitor.integrations.sqlUnit')}</div>
                                 <div>{t('monitor.integrations.sqlHelp')}</div>
@@ -797,7 +796,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   (result?.rows || []).some((row) => !isNumericValue(row?.[columnIndex]));
                                 return (
                                   <div key={metricField.key}>
-                                    <div className="grid min-w-[960px] grid-cols-[1.1fr_1.1fr_1.1fr_0.9fr_0.9fr_1.4fr_64px] items-start gap-2 py-2">
+                                    <div className="grid min-w-[860px] grid-cols-[1.2fr_1.2fr_1.2fr_1fr_1.6fr_64px] items-start gap-2 py-2">
                                       <Form.Item
                                         className="mb-0"
                                         name={[metricField.name, 'value_column']}
@@ -812,9 +811,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                         validateTrigger={saveAttempted ? 'onChange' : []}
                                         rules={[{ required: true, message: t('common.required') }]}
                                       >
-                                        <Input />
-                                      </Form.Item>
-                                      <Form.Item className="mb-0" name={[metricField.name, 'display_name']}>
                                         <Input />
                                       </Form.Item>
                                       <Form.Item className="mb-0" name={[metricField.name, 'metric_type']}>

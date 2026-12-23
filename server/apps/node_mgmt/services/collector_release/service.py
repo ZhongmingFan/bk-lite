@@ -268,6 +268,11 @@ class CollectorReleaseService:
         guard_issues, guard_meta = guard_pack(parsed)
         issues.extend(guard_issues)
 
+        if parsed.collector_only:
+            # 仅采集器包不读写监控插件，也不拿用户自建 SQL 模版做覆盖对比。
+            guard_meta["skip_plugin"] = True
+            return issues, guard_meta
+
         fingerprint = CollectorReleasePluginService.current_plugin_fingerprint(parsed.collector)
         current_version = fingerprint.get("pack_version") or ""
         plugin_changed = CollectorReleaseService._plugin_content_changed(parsed, fingerprint)
@@ -624,15 +629,21 @@ class CollectorReleaseService:
             # 插件短事务放在全部目标架构成功之后：避免 pack_version 先钉死、
             # 二进制却只导入了一部分，内置迁移被跳过却没法用新包。
             CollectorReleaseService._renew_import_lock(parsed.collector, token)
-            with transaction.atomic():
-                plugin_result = CollectorReleaseService._import_plugin_payload(parsed, meta) or {}
+            plugin_result = {}
+            plugin_name = ""
+            plugin = None
+            if parsed.collector_only:
+                # 仅采集器包到此结束：二进制和 imported_package_version 已写入，不创建 SQL-Exporter 插件。
+                pass
+            else:
+                with transaction.atomic():
+                    plugin_result = CollectorReleaseService._import_plugin_payload(parsed, meta) or {}
+                if isinstance(parsed.metrics, dict):
+                    plugin_name = str(parsed.metrics.get("plugin") or "").strip()
+                plugin_name = plugin_result.get("plugin") or plugin_name or parsed.collector
+                plugin = MonitorPlugin.objects.filter(name=plugin_name).first()
 
             cache.delete(f"{C.STAGING_CACHE_PREFIX}{token}")
-            plugin_name = ""
-            if isinstance(parsed.metrics, dict):
-                plugin_name = str(parsed.metrics.get("plugin") or "").strip()
-            plugin_name = plugin_result.get("plugin") or plugin_name or parsed.collector
-            plugin = MonitorPlugin.objects.filter(name=plugin_name).first()
             from apps.monitor.services.collect_config_update import CollectConfigUpdateService
 
             stale = CollectConfigUpdateService.stale_summary(
@@ -640,17 +651,19 @@ class CollectorReleaseService:
                 actor_context,
                 previous_fingerprint=plugin_result.get("previous_fingerprint") or "",
             )
+            monitor_object_id = stale.get("monitor_object_id")
+            if not parsed.collector_only:
+                monitor_object_id = monitor_object_id or CollectorReleasePluginService.resolve_entry_monitor_object_id(
+                    plugin_name=plugin_name,
+                    collector=parsed.collector,
+                )
             return {
                 "ok": True,
                 "collector": parsed.collector,
                 "version": parsed.version,
                 "artifacts": artifact_results,
                 "issues": [item.to_dict() for item in all_issues if item.level != LEVEL_ERROR],
-                "monitor_object_id": stale.get("monitor_object_id")
-                or CollectorReleasePluginService.resolve_entry_monitor_object_id(
-                    plugin_name=plugin_name,
-                    collector=parsed.collector,
-                ),
+                "monitor_object_id": monitor_object_id,
                 "plugin_id": stale.get("plugin_id"),
                 "stale_instance_count": stale.get("stale_instance_count") or 0,
                 "first_fingerprint": bool(stale.get("first_fingerprint")),

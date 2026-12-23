@@ -397,7 +397,16 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
 
   const handleSave = async () => {
     setSaveAttempted(true);
-    const values = await form.validateFields();
+    let values;
+    try {
+      values = await form.validateFields();
+    } catch (error: any) {
+      // 校验失败：字段上的原有提示保留，切到第一条出错的查询，让隐藏查询里的错误也能看到。
+      const errorFields = Array.isArray(error?.errorFields) ? error.errorFields : [];
+      const failed = errorFields.find((field: any) => field?.name?.[0] === 'queries' && typeof field.name[1] === 'number');
+      if (failed) setSelectedIndex(failed.name[1]);
+      return;
+    }
     setSaving(true);
     try {
       const data = await updateSqlCollectTemplate(pluginId, toPayload(values.queries));
@@ -405,8 +414,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       form.setFieldsValue({ queries: toForm(data?.queries) });
       message.success(t('monitor.integrations.collectSaveSuccess'));
     } catch (error: any) {
-      const failedIndex = error?.errorFields?.[0]?.name?.[1];
-      if (typeof failedIndex === 'number') setSelectedIndex(failedIndex);
       message.error(error?.message || t('common.operationFailed'));
     } finally {
       setSaving(false);

@@ -1061,16 +1061,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                               </div>
                             ) : (
                               <div>
-                                {instances.length === 0 ? null : (
-                                  <div className="mb-2 text-[12px] text-[var(--color-text-3)]">
-                                    {t('monitor.integrations.sqlDebugTempHint')}
-                                  </div>
-                                )}
-                                {instances.length === 0 ? (
-                                  <div className="mb-2 text-[12px] text-[var(--color-text-3)]">
-                                    {t('monitor.integrations.sqlDebugTempHint')}
-                                  </div>
-                                ) : null}
                                 <div className="mb-3 grid grid-cols-2 gap-x-4">
                                   <div className="min-w-0">
                                   <div className="mb-1 text-[13px]">{t('monitor.integrations.credentialPick', '凭据')}</div>

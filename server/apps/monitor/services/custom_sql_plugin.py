@@ -124,7 +124,7 @@ def normalize_collect_document(db_type, payload):
                     "metric_type": metric_type,
                     "display_name": display_name,
                     "help": help_text,
-                    "unit": str(metric.get("unit") or "").strip(),
+                    "unit": str(metric.get("unit") or "").strip() or "none",
                 }
             )
         if not metrics:
@@ -282,7 +282,14 @@ class CustomSqlPluginService:
         if row is None or not (row.content or "").strip():
             db_type, _collect_type = db_for_object(plugin.monitor_object.order_by("id").first())
             return {"db_type": db_type, "queries": []}
-        return json.loads(row.content)
+        document = json.loads(row.content)
+        for query in document.get("queries") or []:
+            if not isinstance(query, dict):
+                continue
+            for metric in query.get("metrics") or []:
+                if isinstance(metric, dict) and not str(metric.get("unit") or "").strip():
+                    metric["unit"] = "none"
+        return document
 
     @staticmethod
     def render_collector_for_plugin(plugin: MonitorPlugin) -> str:

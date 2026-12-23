@@ -467,7 +467,11 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         metric_type: metric.metric_type || 'gauge',
         display_name: metric.display_name || '',
         help: metric.help || '',
-        unit: metric.unit ? findCascaderPath(units, String(metric.unit)) : []
+        unit: (() => {
+          const storedUnit = String(metric.unit || '').trim();
+          if (!storedUnit || storedUnit === 'none') return [];
+          return findCascaderPath(units, storedUnit);
+        })()
       }))
     }));
 
@@ -482,7 +486,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         metric_type: metric.metric_type || 'gauge',
         display_name: '',
         help: (metric.help || '').trim(),
-        unit: unitLeaf(metric.unit)
+        unit: unitLeaf(metric.unit).trim() || 'none'
       }))
     }))
   });

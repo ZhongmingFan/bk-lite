@@ -1516,14 +1516,14 @@ const Configure = () => {
       key: 'action',
       dataIndex: 'action',
       fixed: 'right',
-      width: 110,
+      width: templateType === 'sql' ? 240 : 110,
       render: (_, record) => {
         return record.is_pre ? (
           <Button type="link" onClick={() => openMetricModal('view', record)}>
             {t('common.view')}
           </Button>
         ) : (
-          <>
+          <div className={templateType === 'sql' ? 'flex items-center whitespace-nowrap' : undefined}>
             <Permission
               requiredPermissions={['Edit Metric']}
               className="mr-[10px]"
@@ -1554,7 +1554,7 @@ const Configure = () => {
                 <Button type="link">{t('common.delete')}</Button>
               </Popconfirm>
             </Permission>
-          </>
+          </div>
         );
       }
     }

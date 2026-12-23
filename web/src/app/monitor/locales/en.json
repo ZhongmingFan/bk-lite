@@ -1606,7 +1606,7 @@
       "sqlMetricCount": "{count} metrics",
       "sqlQueryPosition": "No. {index} of {count}",
       "sqlUnnamedQuery": "Unnamed query",
-      "sqlEditQuery": "Edit query",
+      "sqlEditQuery": "Edit SQL",
       "sqlSectionQueryContent": "Query content",
       "sqlSectionDebug": "Debug",
       "sqlSectionMetrics": "Metric definition",

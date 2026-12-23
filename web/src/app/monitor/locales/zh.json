@@ -1606,7 +1606,7 @@
       "sqlMetricCount": "{count} 个指标",
       "sqlQueryPosition": "第 {index} 条，共 {count} 条",
       "sqlUnnamedQuery": "未命名查询",
-      "sqlEditQuery": "编辑查询",
+      "sqlEditQuery": "编辑 SQL",
       "sqlSectionQueryContent": "查询内容",
       "sqlSectionDebug": "调试",
       "sqlSectionMetrics": "指标定义",

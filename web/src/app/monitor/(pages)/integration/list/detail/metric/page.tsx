@@ -212,6 +212,7 @@ const Configure = () => {
   const scriptMetricDraftConsumedRef = useRef(false);
   const [catalogReady, setCatalogReady] = useState(false);
   const [sqlMetricQueries, setSqlMetricQueries] = useState<Record<string, string>>({});
+  const [sqlMetricTypes, setSqlMetricTypes] = useState<Record<string, string>>({});
   const [batchEditing, setBatchEditing] = useState(false);
   const [batchSaving, setBatchSaving] = useState(false);
   const [inlineDrafts, setInlineDrafts] = useState<
@@ -300,16 +301,24 @@ const Configure = () => {
       .then((data: any) => {
         // 已保存模板里的对应关系：落库指标标识是「指标名称_类型」。
         const mapping: Record<string, string> = {};
+        const types: Record<string, string> = {};
         (data?.queries || []).forEach((query: any) => {
           (query?.metrics || []).forEach((metric: any) => {
             const metricId = String(metric?.metric_id || '').trim();
-            const metricType = String(metric?.metric_type || 'gauge').trim();
+            const metricType = String(metric?.metric_type || 'gauge').trim().toLowerCase();
             if (metricId && query?.query_id) mapping[`${metricId}_${metricType}`] = String(query.query_id);
+            if (metricId && (metricType === 'gauge' || metricType === 'counter')) {
+              types[`${metricId}_${metricType}`] = metricType;
+            }
           });
         });
         setSqlMetricQueries(mapping);
+        setSqlMetricTypes(types);
       })
-      .catch(() => setSqlMetricQueries({}));
+      .catch(() => {
+        setSqlMetricQueries({});
+        setSqlMetricTypes({});
+      });
   }, [templateType, pluginID]);
 
   useEffect(() => {
@@ -1365,11 +1374,20 @@ const Configure = () => {
       title: t('monitor.integrations.dataType'),
       dataIndex: 'data_type',
       key: 'data_type',
-      width: 120,
+      width: templateType === 'sql' ? 180 : 120,
       onCell: (record: MetricItem) => ({
         className: dirtyCellClass(record, 'data_type')
       }),
       render: (value: string, record: MetricItem) => {
+        if (templateType === 'sql') {
+          const seriesName = String(record.name || '');
+          let metricType = sqlMetricTypes[seriesName] || '';
+          if (!metricType && seriesName === 'up_gauge') metricType = 'gauge';
+          if (!metricType && seriesName.endsWith('_counter')) metricType = 'counter';
+          if (!metricType && seriesName.endsWith('_gauge')) metricType = 'gauge';
+          if (metricType === 'counter') return <>{t('monitor.integrations.sqlMetricTypeCounter')}</>;
+          if (metricType === 'gauge') return <>{t('monitor.integrations.sqlMetricTypeGauge')}</>;
+        }
         if (!batchEditing || isReadonlyMetric(record)) {
           return (
             <>

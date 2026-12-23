@@ -339,6 +339,9 @@ const useIntegrationApi = () => {
       createCustomTemplate: async (data: Record<string, any>) => {
         return await post(`/monitor/api/monitor_plugin/`, data);
       },
+      getCustomTemplate: async (id: React.Key) => {
+        return await get(`/monitor/api/monitor_plugin/${String(id)}/`);
+      },
       updateCustomTemplate: async (id: React.Key, data: Record<string, any>) => {
         return await put(`/monitor/api/monitor_plugin/${String(id)}/`, data);
       },

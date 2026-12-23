@@ -167,6 +167,7 @@ const Configure = () => {
     updateMonitorMetrics,
     deleteMonitorMetrics,
     deleteMetricsGroup,
+    getCustomTemplate,
     batchUpdateMonitorMetrics,
     exportMonitorMetrics
   } = useIntegrationApi();
@@ -323,8 +324,20 @@ const Configure = () => {
       } else {
         setShowTabs(false);
         _objId = groupId || '';
+        if (!_objId && pluginID) {
+          // URL 没有 id 时，用插件绑定的监控对象，避免发出 monitor_object_id=0。
+          const plugin = await getCustomTemplate(pluginID);
+          const bound = Array.isArray(plugin?.monitor_object) ? plugin.monitor_object[0] : plugin?.monitor_object;
+          const resolved = bound ?? plugin?.parent_monitor_object;
+          _objId = resolved != null && Number(resolved) > 0 ? String(resolved) : '';
+        }
       }
       setActiveTab(_objId);
+      if (!_objId) {
+        setLoading(false);
+        setCatalogReady(true);
+        return;
+      }
       getInitData(_objId);
     } catch {
       setLoading(false);

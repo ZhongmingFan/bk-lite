@@ -853,53 +853,144 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
 
                       <div>
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
-                      <div className="mb-2 text-[14px] font-medium">{chinese ? '指标' : 'Metrics'}</div>
 
-                      <div>
-                            <div className="overflow-x-auto">
                       <Form.List name={[queryField.name, 'metrics']}>
-                        {(metricFields, metricOps) => (
-                          <>
-                              <div className="grid min-w-[860px] grid-cols-[1.2fr_1.2fr_1.2fr_1fr_1.6fr_64px] gap-2 border-b border-[var(--color-border)] pb-2 text-[13px] text-[var(--color-text-2)]">
-                                <div>{t('monitor.integrations.sqlValueColumn')}</div>
-                                <div>{t('monitor.integrations.sqlMetricId')}</div>
-                                <div>{t('monitor.integrations.sqlMetricType')}</div>
-                                <div>{t('monitor.integrations.sqlUnit')}</div>
-                                <div>{t('monitor.integrations.sqlHelp')}</div>
-                                <div />
-                              </div>
-                              {metricFields.map((metricField, metricIndex) => {
-                                const valueColumn = form.getFieldValue(['queries', queryField.name, 'metrics', metricField.name, 'value_column']);
-                                const result = state?.result;
-                                const sqlNow = querySql(queryIndex);
-                                const canJudge = !!result?.success && !stale(key, sqlNow) && Array.isArray(result.rows);
-                                const columnIndex = (result?.columns || []).indexOf(valueColumn);
-                                const nonNumeric =
-                                  canJudge &&
-                                  !!valueColumn &&
-                                  columnIndex >= 0 &&
-                                  (result?.rows || []).some((row) => !isNumericValue(row?.[columnIndex]));
-                                return (
-                                  <div key={metricField.key}>
-                                    <div className="flex items-start gap-2 py-2">
-                                    <div className="grid min-w-[860px] flex-1 grid-cols-[1.2fr_1.2fr_1.2fr_1fr_1.6fr_64px] items-start gap-2">
+                        {(metricFields, metricOps) => {
+                          const dimensionValues = Array.isArray(watchedQueries?.[queryField.name]?.label_columns)
+                            ? watchedQueries[queryField.name].label_columns
+                            : [];
+                          const dimensionPath = ['queries', queryField.name, 'label_columns'];
+                          const dimensionEditor = (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {dimensionValues.map((dimValue: unknown, dimensionIndex: number) => (
+                                <div
+                                  key={dimensionIndex}
+                                  className="inline-flex h-[34px] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] pl-1 pr-1"
+                                >
+                                  <Input
+                                    variant="borderless"
+                                    className="px-2"
+                                    value={String(dimValue ?? '')}
+                                    style={{ width: Math.min(240, Math.max(64, String(dimValue ?? '').length * 9 + 28)) }}
+                                    placeholder={chinese ? '维度列名' : 'Dimension column'}
+                                    onChange={(event) => {
+                                      const current = Array.isArray(form.getFieldValue(dimensionPath)) ? [...form.getFieldValue(dimensionPath)] : [];
+                                      current[dimensionIndex] = event.target.value;
+                                      form.setFieldValue(dimensionPath, current);
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    aria-label={t('common.delete')}
+                                    className="flex h-4 w-4 flex-none items-center justify-center text-[16px] leading-4 text-[#f5483b] hover:opacity-70"
+                                    onClick={() => {
+                                      const current = Array.isArray(form.getFieldValue(dimensionPath)) ? [...form.getFieldValue(dimensionPath)] : [];
+                                      current.splice(dimensionIndex, 1);
+                                      form.setFieldValue(dimensionPath, current);
+                                    }}
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              ))}
+                              <Button
+                                type="link"
+                                className="px-0"
+                                icon={<PlusOutlined />}
+                                onClick={() => {
+                                  const current = Array.isArray(form.getFieldValue(dimensionPath)) ? [...form.getFieldValue(dimensionPath)] : [];
+                                  form.setFieldValue(dimensionPath, [...current, '']);
+                                }}
+                              >
+                                {t('monitor.integrations.sqlAddDimension')}
+                              </Button>
+                            </div>
+                          );
+                          const dimensionNames = dimensionValues
+                            .map((item: unknown) => String(item ?? '').trim())
+                            .filter(Boolean);
+                          const rows = metricFields.length
+                            ? metricFields.map((field, index) => ({ ...field, metricIndex: index, dimensionOnly: false }))
+                            : [{ key: 'dimension-only', name: -1, metricIndex: 0, dimensionOnly: true }];
+                          return (
+                            <Table
+                              size="middle"
+                              pagination={false}
+                              rowKey="key"
+                              dataSource={rows}
+                              scroll={{ x: 1100 }}
+                              columns={[
+                                {
+                                  title: t('monitor.integrations.sqlValueColumn'),
+                                  key: 'value_column',
+                                  width: 160,
+                                  render: (_: unknown, record: any) => {
+                                    if (record.dimensionOnly) return null;
+                                    const valueColumn = form.getFieldValue(['queries', queryField.name, 'metrics', record.name, 'value_column']);
+                                    const result = state?.result;
+                                    const sqlNow = querySql(queryIndex);
+                                    const canJudge = !!result?.success && !stale(key, sqlNow) && Array.isArray(result.rows);
+                                    const columnIndex = (result?.columns || []).indexOf(valueColumn);
+                                    const nonNumeric =
+                                      canJudge &&
+                                      !!valueColumn &&
+                                      columnIndex >= 0 &&
+                                      (result?.rows || []).some((row) => !isNumericValue(row?.[columnIndex]));
+                                    return (
+                                      <div>
+                                        <Form.Item
+                                          className="mb-0"
+                                          name={[record.name, 'value_column']}
+                                          validateTrigger={saveAttempted ? 'onChange' : []}
+                                          rules={[{ required: true, message: t('common.required') }]}
+                                        >
+                                          <Input />
+                                        </Form.Item>
+                                        {nonNumeric ? (
+                                          <div className="pt-1 text-[12px] text-[#ff4d4f]">
+                                            {t('monitor.integrations.sqlDebugNonNumeric')}
+                                          </div>
+                                        ) : null}
+                                      </div>
+                                    );
+                                  }
+                                },
+                                {
+                                  title: t('monitor.integrations.sqlMetricId'),
+                                  key: 'metric_id',
+                                  width: 160,
+                                  render: (_: unknown, record: any) =>
+                                    record.dimensionOnly ? null : (
                                       <Form.Item
                                         className="mb-0"
-                                        name={[metricField.name, 'value_column']}
+                                        name={[record.name, 'metric_id']}
                                         validateTrigger={saveAttempted ? 'onChange' : []}
                                         rules={[{ required: true, message: t('common.required') }]}
                                       >
                                         <Input />
                                       </Form.Item>
-                                      <Form.Item
-                                        className="mb-0"
-                                        name={[metricField.name, 'metric_id']}
-                                        validateTrigger={saveAttempted ? 'onChange' : []}
-                                        rules={[{ required: true, message: t('common.required') }]}
-                                      >
-                                        <Input />
-                                      </Form.Item>
-                                      <Form.Item className="mb-0" name={[metricField.name, 'metric_type']}>
+                                    )
+                                },
+                                {
+                                  title: (
+                                    <Tooltip title={t('monitor.integrations.sqlDimensionHint')}>
+                                      <span>{t('monitor.integrations.dimension')}</span>
+                                    </Tooltip>
+                                  ),
+                                  key: 'dimensions',
+                                  width: 260,
+                                  render: (_: unknown, record: any) => {
+                                    if (record.dimensionOnly || record.metricIndex === 0) return dimensionEditor;
+                                    return dimensionNames.length ? dimensionNames.join(', ') : '--';
+                                  }
+                                },
+                                {
+                                  title: t('monitor.integrations.sqlMetricType'),
+                                  key: 'metric_type',
+                                  width: 170,
+                                  render: (_: unknown, record: any) =>
+                                    record.dimensionOnly ? null : (
+                                      <Form.Item className="mb-0" name={[record.name, 'metric_type']}>
                                         <Select
                                           options={[
                                             { value: 'gauge', label: t('monitor.integrations.sqlMetricTypeGauge') },
@@ -907,85 +998,47 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                           ]}
                                         />
                                       </Form.Item>
-                                      <Form.Item className="mb-0" name={[metricField.name, 'unit']}>
+                                    )
+                                },
+                                {
+                                  title: t('monitor.integrations.sqlUnit'),
+                                  key: 'unit',
+                                  width: 140,
+                                  render: (_: unknown, record: any) =>
+                                    record.dimensionOnly ? null : (
+                                      <Form.Item className="mb-0" name={[record.name, 'unit']}>
                                         <Cascader showSearch allowClear options={unitList} placeholder={chinese ? '无' : 'None'} />
                                       </Form.Item>
-                                      <Form.Item className="mb-0" name={[metricField.name, 'help']}>
+                                    )
+                                },
+                                {
+                                  title: t('monitor.integrations.sqlHelp'),
+                                  key: 'help',
+                                  width: 180,
+                                  render: (_: unknown, record: any) =>
+                                    record.dimensionOnly ? null : (
+                                      <Form.Item className="mb-0" name={[record.name, 'help']}>
                                         <Input />
                                       </Form.Item>
-                                      <Button type="link" danger onClick={() => metricOps.remove(metricField.name)}>
+                                    )
+                                },
+                                {
+                                  title: t('common.action'),
+                                  key: 'action',
+                                  width: 80,
+                                  render: (_: unknown, record: any) =>
+                                    record.dimensionOnly ? null : (
+                                      <Button type="link" className="px-0" onClick={() => metricOps.remove(record.name)}>
                                         {t('common.delete')}
                                       </Button>
-                                    </div>
-                                    {metricIndex === 0 ? (
-                                      <div className="flex flex-none items-center gap-2">
-                                        <Tooltip title={t('monitor.integrations.sqlDimensionHint')}>
-                                          <span className="flex-none text-[13px] text-[var(--color-text-2)]">{t('monitor.integrations.sqlLabelColumns')}</span>
-                                        </Tooltip>
-                                        {(Array.isArray(watchedQueries?.[queryField.name]?.label_columns)
-                                          ? watchedQueries[queryField.name].label_columns
-                                          : []
-                                        ).map((dimValue: unknown, dimensionIndex: number) => (
-                                          <div
-                                            key={dimensionIndex}
-                                            className="inline-flex h-[34px] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] pl-1 pr-1"
-                                          >
-                                            <Input
-                                              variant="borderless"
-                                              className="px-2"
-                                              value={String(dimValue ?? '')}
-                                              style={{ width: Math.min(240, Math.max(64, String(dimValue ?? '').length * 9 + 28)) }}
-                                              placeholder={chinese ? '维度列名' : 'Dimension column'}
-                                              onChange={(event) => {
-                                                const path = ['queries', queryField.name, 'label_columns'];
-                                                const current = Array.isArray(form.getFieldValue(path)) ? [...form.getFieldValue(path)] : [];
-                                                current[dimensionIndex] = event.target.value;
-                                                form.setFieldValue(path, current);
-                                              }}
-                                            />
-                                            <button
-                                              type="button"
-                                              aria-label={t('common.delete')}
-                                              className="flex h-4 w-4 flex-none items-center justify-center text-[16px] leading-4 text-[#f5483b] hover:opacity-70"
-                                              onClick={() => {
-                                                const path = ['queries', queryField.name, 'label_columns'];
-                                                const current = Array.isArray(form.getFieldValue(path)) ? [...form.getFieldValue(path)] : [];
-                                                current.splice(dimensionIndex, 1);
-                                                form.setFieldValue(path, current);
-                                              }}
-                                            >
-                                              ×
-                                            </button>
-                                          </div>
-                                        ))}
-                                        <Button
-                                          type="link"
-                                          className="px-0"
-                                          icon={<PlusOutlined />}
-                                          onClick={() => {
-                                            const path = ['queries', queryField.name, 'label_columns'];
-                                            const current = Array.isArray(form.getFieldValue(path)) ? [...form.getFieldValue(path)] : [];
-                                            form.setFieldValue(path, [...current, '']);
-                                          }}
-                                        >
-                                          {t('monitor.integrations.sqlAddDimension')}
-                                        </Button>
-                                      </div>
-                                    ) : null}
-                                    </div>
-                                    {nonNumeric ? (
-                                      <div className="pb-2 text-[12px] text-[#ff4d4f]">
-                                        {t('monitor.integrations.sqlDebugNonNumeric')}
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                );
-                              })}
-                          </>
-                        )}
+                                    )
+                                }
+                              ]}
+                            />
+                          );
+                        }}
                       </Form.List>
 
-                            </div>
                             <Button
                               type="link"
                               icon={<PlusOutlined />}
@@ -997,7 +1050,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                             >
                               {t('monitor.integrations.sqlAddMetric')}
                             </Button>
-                          </div>
                       </div>
                     </div>
                   );

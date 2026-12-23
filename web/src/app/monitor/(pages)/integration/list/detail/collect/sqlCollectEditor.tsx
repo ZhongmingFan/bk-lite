@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import CredentialPicker from '@/components/credential-picker';
 import { Button, Cascader, Form, Input, Select, Spin, Table, Tooltip, message } from 'antd';
 import { PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import useIntegrationApi from '@/app/monitor/api/integration';
@@ -10,6 +11,47 @@ import { findCascaderPath } from '@/app/monitor/utils/common';
 import { useTranslation } from '@/utils/i18n';
 
 export const SQL_EDIT_QUERY_STORAGE_PREFIX = 'custom-sql-edit-query:';
+
+const SQL_DEBUG_CONNECTION_PREFIX = 'custom-sql-debug-connection:';
+const MANUAL_CREDENTIAL_VALUE = '__credential_manual__';
+
+interface RememberedDebugConnection {
+  host: string;
+  port: string;
+  database: string;
+  username: string;
+  nodeId: string;
+  credentialId: string;
+  mode: 'instance' | 'temp';
+}
+
+const readRememberedConnection = (pluginId: string): Partial<RememberedDebugConnection> => {
+  try {
+    const raw = localStorage.getItem(SQL_DEBUG_CONNECTION_PREFIX + pluginId);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const writeRememberedConnection = (pluginId: string, state: QueryDebugState) => {
+  try {
+    // 只记非密码字段和凭据选择，密码不写入浏览器存储。
+    const data: RememberedDebugConnection = {
+      host: state.host || '',
+      port: state.port || '',
+      database: state.database || '',
+      username: state.username || '',
+      nodeId: state.nodeId || '',
+      credentialId: state.credentialId || '',
+      mode: state.mode
+    };
+    localStorage.setItem(SQL_DEBUG_CONNECTION_PREFIX + pluginId, JSON.stringify(data));
+  } catch {
+    // 浏览器禁用存储时忽略。
+  }
+};
 
 interface SqlCollectEditorProps {
   pluginId: string;
@@ -52,6 +94,7 @@ interface QueryDebugState {
   database: string;
   username: string;
   password: string;
+  credentialId?: string;
   running: boolean;
   result?: DebugResult | null;
   requestError?: string;
@@ -440,19 +483,24 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     }));
   };
 
-  const blankDebug = (hasInstances: boolean): QueryDebugState => ({
+  const blankDebug = (hasInstances: boolean): QueryDebugState => {
+    const remembered = readRememberedConnection(pluginId);
+    const defaultPort = dbType === 'postgres' ? '5432' : dbType === 'mysql' ? '3306' : dbType === 'mssql' ? '1433' : dbType === 'oracle' ? '1521' : '';
+    return {
     panelOpen: false,
-    mode: hasInstances ? 'instance' : 'temp',
+    mode: hasInstances ? (remembered.mode === 'temp' ? 'temp' : 'instance') : 'temp',
     instanceId: instances[0]?.id,
-    nodeId: hasInstances ? instances[0]?.node_id : nodes[0]?.id,
-    host: '',
-    port: dbType === 'postgres' ? '5432' : dbType === 'mysql' ? '3306' : dbType === 'mssql' ? '1433' : dbType === 'oracle' ? '1521' : '',
-    database: '',
-    username: '',
+    nodeId: remembered.nodeId || (hasInstances ? instances[0]?.node_id : nodes[0]?.id),
+    host: remembered.host || '',
+    port: remembered.port || defaultPort,
+    database: remembered.database || '',
+    username: remembered.username || '',
     password: '',
+    credentialId: remembered.credentialId || '',
     running: false,
     result: null
-  });
+    };
+  };
 
   const openDebug = (key: string) => {
     const existing = debugState[key];
@@ -479,7 +527,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       message.error(t('monitor.integrations.sqlDebugInstanceLabel'));
       return;
     }
-    if (mode === 'temp' && (!state.host.trim() || !state.username.trim() || !state.nodeId)) {
+    if (mode === 'temp' && (!state.host.trim() || (!state.credentialId && !state.username.trim()) || !state.nodeId)) {
       message.error(t('common.required'));
       return;
     }
@@ -503,8 +551,12 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         payload.host = state.host;
         payload.port = state.port;
         payload.database = state.database;
-        payload.username = state.username;
-        payload.password = state.password;
+        payload.username = state.credentialId ? '' : state.username;
+        payload.password = state.credentialId ? '' : state.password;
+        if (state.credentialId) payload.credential_id = state.credentialId;
+      }
+      if (mode === 'temp') {
+        writeRememberedConnection(pluginId, state);
       }
       const data = await debugSqlQuery(pluginId, payload);
       if (data?.success) {
@@ -801,6 +853,28 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   {t('monitor.integrations.sqlDebugTempHint')}
                                 </div>
                               ) : null}
+                              <div className="mb-3">
+                                <div className="mb-1 text-[13px]">{t('monitor.integrations.credentialPick', '凭据')}</div>
+                                <CredentialPicker
+                                  types={['sql']}
+                                  value={state.credentialId || MANUAL_CREDENTIAL_VALUE}
+                                  manualOption={{
+                                    value: MANUAL_CREDENTIAL_VALUE,
+                                    label: t('monitor.integrations.credentialManual', '手动填写'),
+                                    searchText: t('monitor.integrations.credentialManual', '手动填写'),
+                                    groupLabel: t('monitor.integrations.credentialSaved', '已有凭据'),
+                                    emptyText: t('monitor.integrations.credentialEmpty', '暂无凭据')
+                                  }}
+                                  onChange={(next) =>
+                                    patchDebug(key, { credentialId: !next || next === MANUAL_CREDENTIAL_VALUE ? '' : String(next) })
+                                  }
+                                />
+                                {state.credentialId ? (
+                                  <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
+                                    {t('monitor.integrations.credentialVaultManagedHint', '密码由凭据库管理')}
+                                  </div>
+                                ) : null}
+                              </div>
                               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                                 <label className="block">
                                   <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugHost')}</div>
@@ -814,17 +888,21 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   <div className="mb-1 text-[13px]">{databaseFieldLabel}</div>
                                   <Input value={state.database} onChange={(event) => patchDebug(key, { database: event.target.value })} />
                                 </label>
-                                <label className="block">
-                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugUsername')}</div>
-                                  <Input value={state.username} onChange={(event) => patchDebug(key, { username: event.target.value })} />
-                                </label>
-                                <label className="block">
-                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPassword')}</div>
-                                  <Input.Password
-                                    value={state.password}
-                                    onChange={(event) => patchDebug(key, { password: event.target.value })}
-                                  />
-                                </label>
+                                {state.credentialId ? null : (
+                                  <>
+                                    <label className="block">
+                                      <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugUsername')}</div>
+                                      <Input value={state.username} onChange={(event) => patchDebug(key, { username: event.target.value })} />
+                                    </label>
+                                    <label className="block">
+                                      <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPassword')}</div>
+                                      <Input.Password
+                                        value={state.password}
+                                        onChange={(event) => patchDebug(key, { password: event.target.value })}
+                                      />
+                                    </label>
+                                  </>
+                                )}
                                 <label className="block">
                                   <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugNode')}</div>
                                   <Select

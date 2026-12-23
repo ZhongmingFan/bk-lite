@@ -669,7 +669,9 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         if plugin.template_type != "sql":
             return WebUtils.response_error(error_message="当前模板不是自定义 SQL 模板", status_code=400)
         try:
-            data = run_debug(plugin, request.data)
+            from apps.monitor.views.node_mgmt import _build_actor_context
+
+            data = run_debug(plugin, request.data, _build_actor_context(request))
         except BaseAppException as exc:
             return WebUtils.response_error(error_message=str(exc), status_code=400)
         return WebUtils.response_success(data)

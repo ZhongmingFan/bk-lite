@@ -352,7 +352,35 @@ def _normalize_result(payload, stdout: str, stderr: str, secrets) -> dict:
     }
 
 
-def run_debug(plugin: MonitorPlugin, payload) -> dict:
+_CREDENTIAL_MESSAGES = {
+    "forbidden": "当前组织不可使用所选凭据，请另选凭据或改用手动填写",
+    "disabled": "所选凭据已停用，请另选凭据或改用手动填写",
+    "not_found": "所选凭据不存在，请另选凭据或改用手动填写",
+    "team_archived": "所选凭据所属组织已归档，请另选凭据或改用手动填写",
+    "type_mismatch": "所选凭据不是用户名密码类型，请另选凭据",
+    "incomplete": "所选凭据缺少用户名或密码，请检查凭据",
+}
+
+
+def _credential_account(credential_id, actor_context):
+    from apps.monitor.services.vault_credential.apply import stored_actor
+    from apps.monitor.services.vault_credential.errors import VaultCredentialError
+    from apps.monitor.services.vault_credential.resolver import resolve_for_actor
+
+    try:
+        resolved = resolve_for_actor(stored_actor(actor_context or {}), credential_id, {"type_keys": ["sql"]})
+    except VaultCredentialError as exc:
+        raise BaseAppException(_CREDENTIAL_MESSAGES.get(exc.code, "读取所选凭据失败，请另选凭据或改用手动填写"))
+    fields = resolved.fields or {}
+    username = str(fields.get("username") or fields.get("user") or "").strip()
+    password = fields.get("password")
+    password = "" if password is None else str(password)
+    if not username:
+        raise BaseAppException(_CREDENTIAL_MESSAGES["incomplete"])
+    return username, password
+
+
+def run_debug(plugin: MonitorPlugin, payload, actor_context=None) -> dict:
     if plugin.template_type != SQL_TEMPLATE_TYPE:
         raise BaseAppException("当前模板不是自定义 SQL 模板")
     if not isinstance(payload, dict):
@@ -379,6 +407,10 @@ def run_debug(plugin: MonitorPlugin, payload) -> dict:
         }
         if not connection["host"]:
             raise BaseAppException("请填写数据库主机")
+        credential_id = str(payload.get("credential_id") or "").strip()
+        if credential_id:
+            # 选了已有凭据：用户名和密码由服务端按凭据读取，不回传前端。
+            connection["username"], connection["password"] = _credential_account(credential_id, actor_context)
         if not connection["username"]:
             raise BaseAppException("请填写用户名")
     else:

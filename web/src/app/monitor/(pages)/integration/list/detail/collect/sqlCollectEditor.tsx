@@ -849,12 +849,13 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
 
                       <div>
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
-                      <div className="mb-2 text-[14px] font-medium">{t('monitor.integrations.sqlLabelColumns')}</div>
+                      <div className="mb-2 text-[14px] font-medium">{chinese ? '指标' : 'Metrics'}</div>
+
                       <Form.List name={[queryField.name, 'label_columns']}>
                         {(dimensionFields, dimensionOps) => (
                           <div className="mb-4">
-                            {dimensionFields.length ? (
-                              <div className="mb-2 flex flex-wrap items-center gap-2">
+                            <div className="mb-2 flex flex-wrap items-center gap-2">
+                              <span className="flex-none text-[13px] text-[var(--color-text-2)]">{t('monitor.integrations.sqlLabelColumns')}</span>
                                 {dimensionFields.map((dimensionField) => {
                                   const dimValue = String(
                                     watchedQueries?.[queryIndex]?.label_columns?.[dimensionField.name] ?? ''
@@ -883,8 +884,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                     </div>
                                   );
                                 })}
-                              </div>
-                            ) : null}
+                            </div>
                             <Button type="link" className="px-0" icon={<PlusOutlined />} onClick={() => dimensionOps.add('')}>
                               {t('monitor.integrations.sqlAddDimension')}
                             </Button>
@@ -895,7 +895,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         )}
                       </Form.List>
 
-                      <div className="mb-2 text-[14px] font-medium">{chinese ? '指标' : 'Metrics'}</div>
                       <Form.List name={[queryField.name, 'metrics']}>
                         {(metricFields, metricOps) => (
                           <div>

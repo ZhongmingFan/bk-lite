@@ -606,6 +606,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         result: data,
         sqlAtDebug: sql
       });
+      setDebugModal(false);
     } catch (error: any) {
       patchDebug(key, {
         running: false,
@@ -616,6 +617,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
           error: error?.message || t('common.operationFailed')
         }
       });
+      setDebugModal(false);
     }
   };
 
@@ -830,10 +832,11 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           <Input className="w-[260px]" placeholder="pending_orders" />
                         </Form.Item>
                       </div>
+                      <div className="mb-1 text-[14px]">{t('monitor.integrations.sqlQuery')}</div>
                       <div className="flex items-end gap-3">
                       <Form.Item
                         className="mb-0 min-w-0 flex-1"
-                        label={t('monitor.integrations.sqlQuery')}
+                        style={{ marginBottom: 0 }}
                         name={[queryField.name, 'sql']}
                         rules={[{ required: true, message: t('common.required') }]}
                       >
@@ -844,7 +847,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           placeholder="SELECT region, status, pending_count, amount FROM orders"
                         />
                       </Form.Item>
-                        <Button type="primary" className="flex-none" loading={!!state?.running} onClick={toggleDebug}>
+                        <Button type="primary" className="flex-none self-end" loading={!!state?.running} onClick={toggleDebug}>
                           {state?.running
                             ? t('monitor.integrations.trialRunSpinning')
                             : state?.result
@@ -854,6 +857,20 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       </div>
 
                       </div>
+
+                      {state?.result ? (
+                        <DebugResultBlock
+                          result={state.result}
+                          stale={stale(key, querySql(queryIndex))}
+                          labels={splitColumns(form.getFieldValue(['queries', queryField.name, 'label_columns']))}
+                          values={(form.getFieldValue(['queries', queryField.name, 'metrics']) || [])
+                            .map((metric: any) => metric?.value_column)
+                            .filter(Boolean)}
+                          onPick={(column, as) => applyColumn(queryField.name, key, column, as)}
+                          t={t}
+                          errorTitle={errorTitle}
+                        />
+                      ) : null}
 
                       <div>
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
@@ -1226,19 +1243,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                             </div>
                           </div>
 
-                        {state?.result ? (
-                          <DebugResultBlock
-                            result={state.result}
-                            stale={stale(key, querySql(currentIndex))}
-                            labels={splitColumns(form.getFieldValue(['queries', currentField.name, 'label_columns']))}
-                            values={(form.getFieldValue(['queries', currentField.name, 'metrics']) || [])
-                              .map((metric: any) => metric?.value_column)
-                              .filter(Boolean)}
-                            onPick={(column, as) => applyColumn(currentField.name, key, column, as)}
-                            t={t}
-                            errorTitle={errorTitle}
-                          />
-                        ) : null}
                     </Modal>
                   );
                 })()}

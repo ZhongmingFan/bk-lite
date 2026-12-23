@@ -728,14 +728,15 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     <Spin spinning={loading}>
       <div className="px-[10px] h-[calc(100vh-270px)] overflow-y-auto">
         <div className="mb-4">
-          <div className="mb-2 flex items-center gap-2.5 text-[20px] font-semibold text-[var(--color-text-1)]">
-            <span>{t('monitor.integrations.collect')}</span>
-            {dbLabel ? (
-              <span className="rounded bg-[#e8f0ff] px-2 text-[13px] font-semibold leading-[22px] text-[#113eea]">{dbLabel}</span>
-            ) : null}
+          <div className="mb-2 text-[24px] font-semibold text-[var(--color-text-1)]">
+            {dbLabel || t('monitor.integrations.collect')}
           </div>
           <div className="text-[14px] text-[var(--color-text-2)]">
-            {t('monitor.integrations.sqlTemplateHint')}
+            {dbLabel
+              ? (chinese
+                ? `支持通过 SQL 查询，为 ${dbLabel} 采集自定义指标。请在采集页编写查询，并指定结果中作为维度和数值的列。`
+                : `Use SQL queries to collect custom metrics for ${dbLabel}. Write the queries on the Collect page, and specify which result columns are dimensions and which are values.`)
+              : t('monitor.integrations.sqlTemplateHint')}
           </div>
         </div>
         <Form form={form} layout="vertical" initialValues={{ queries: [emptyQuery()] }}>
@@ -847,7 +848,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           placeholder="SELECT region, status, pending_count, amount FROM orders"
                         />
                       </Form.Item>
-                        <Button type="primary" className="flex-none self-end" loading={!!state?.running} onClick={toggleDebug}>
+                        <Button type="primary" className="relative top-[8px] flex-none self-end" loading={!!state?.running} onClick={toggleDebug}>
                           {state?.running
                             ? t('monitor.integrations.trialRunSpinning')
                             : state?.result

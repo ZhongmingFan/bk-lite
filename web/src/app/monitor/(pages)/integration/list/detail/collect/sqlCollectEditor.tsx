@@ -855,10 +855,11 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
                       <div className="mb-2 text-[14px] font-medium">{chinese ? '指标' : 'Metrics'}</div>
 
+                      <div>
+                            <div className="overflow-x-auto">
                       <Form.List name={[queryField.name, 'metrics']}>
                         {(metricFields, metricOps) => (
-                          <div>
-                            <div className="overflow-x-auto">
+                          <>
                               <div className="grid min-w-[860px] grid-cols-[1.2fr_1.2fr_1.2fr_1fr_1.6fr_64px] gap-2 border-b border-[var(--color-border)] pb-2 text-[13px] text-[var(--color-text-2)]">
                                 <div>{t('monitor.integrations.sqlValueColumn')}</div>
                                 <div>{t('monitor.integrations.sqlMetricId')}</div>
@@ -923,11 +924,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   </div>
                                 );
                               })}
-                            </div>
-                            <Button type="link" icon={<PlusOutlined />} onClick={() => metricOps.add(emptyMetric())}>
-                              {t('monitor.integrations.sqlAddMetric')}
-                            </Button>
-                          </div>
+                          </>
                         )}
                       </Form.List>
 
@@ -974,6 +971,19 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           </div>
                         )}
                       </Form.List>
+                            </div>
+                            <Button
+                              type="link"
+                              icon={<PlusOutlined />}
+                              onClick={() => {
+                                const metricsPath = ['queries', queryField.name, 'metrics'];
+                                const currentMetrics = form.getFieldValue(metricsPath) || [];
+                                form.setFieldValue(metricsPath, [...currentMetrics, emptyMetric()]);
+                              }}
+                            >
+                              {t('monitor.integrations.sqlAddMetric')}
+                            </Button>
+                          </div>
                       </div>
                     </div>
                   );

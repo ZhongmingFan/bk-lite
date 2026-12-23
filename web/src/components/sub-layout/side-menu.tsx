@@ -77,7 +77,8 @@ const SideMenu: React.FC<SideMenuProps> = ({
       {menuItems.map((item) => {
         const active = isActive(item.url, item.name);
         return (
-          <li key={item.url} className={`rounded-md ${active ? sideMenuStyle.active : ''}`}>
+          <React.Fragment key={item.url}>
+          <li className={`rounded-md ${active ? sideMenuStyle.active : ''}`}>
             <Link
               href={buildUrlWithParams(item.url)}
               className={`group flex h-8 items-center rounded-md px-3 py-1.5 text-sm leading-5 transition-colors ${
@@ -88,6 +89,12 @@ const SideMenu: React.FC<SideMenuProps> = ({
               {item.title}
             </Link>
           </li>
+          {item.url === '/monitor/integration/list/detail/collect' &&
+          (pathname || '').startsWith('/monitor/integration/list/detail/collect') &&
+          searchParams.get('template_type') === 'sql' ? (
+            <li id="sql-query-list-slot" className="list-none" />
+          ) : null}
+          </React.Fragment>
         );
       })}
     </ul>

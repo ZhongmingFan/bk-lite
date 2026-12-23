@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Cascader, Form, Input, Select, Spin, Table, Tooltip, message } from 'antd';
 import { PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import useIntegrationApi from '@/app/monitor/api/integration';
@@ -303,6 +304,18 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const [dbType, setDbType] = useState('');
   const [saveAttempted, setSaveAttempted] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [listSlot, setListSlot] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const find = () => {
+      const slot = document.getElementById('sql-query-list-slot');
+      setListSlot((current) => (current === slot ? current : slot));
+    };
+    find();
+    const observer = new MutationObserver(find);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
   const [instances, setInstances] = useState<DebugInstance[]>([]);
   const [nodes, setNodes] = useState<DebugNode[]>([]);
   const [debugState, setDebugState] = useState<Record<string, QueryDebugState>>({});
@@ -593,8 +606,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         <Form form={form} layout="vertical" initialValues={{ queries: [emptyQuery()] }}>
           <Form.List name="queries">
             {(queryFields, { add, remove }) => (
-              <div className="flex items-start gap-4">
-                <div className="w-[220px] shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-3">
+              <div className="flex flex-col gap-4">
+                {listSlot ? createPortal(<div className="mx-3 mb-2 mt-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-2">
                   <div className="mb-2 flex items-center justify-between px-1">
                     <span className="text-[14px] font-semibold">{t('monitor.integrations.sqlQueryListTitle')}</span>
                     <span className="text-[12px] text-[var(--color-text-3)]">
@@ -637,7 +650,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                   >
                     + {t('monitor.integrations.sqlAddQuery')}
                   </button>
-                </div>
+                </div>, listSlot) : null}
                 <div className="flex min-w-0 flex-1 flex-col gap-4">
                 {queryFields.map((queryField, queryIndex) => {
                   const key = String(queryField.key);

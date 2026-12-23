@@ -847,7 +847,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           placeholder="SELECT region, status, pending_count, amount FROM orders"
                         />
                       </Form.Item>
-                        <Button type="primary" className="relative top-[8px] flex-none self-end" loading={!!state?.running} onClick={toggleDebug}>
+                        <Button type="primary" className="flex-none self-end" loading={!!state?.running} onClick={toggleDebug}>
                           {state?.running
                             ? t('monitor.integrations.trialRunSpinning')
                             : state?.result

@@ -868,7 +868,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                 <div>{t('monitor.integrations.sqlHelp')}</div>
                                 <div />
                               </div>
-                              {metricFields.map((metricField) => {
+                              {metricFields.map((metricField, metricIndex) => {
                                 const valueColumn = form.getFieldValue(['queries', queryField.name, 'metrics', metricField.name, 'value_column']);
                                 const result = state?.result;
                                 const sqlNow = querySql(queryIndex);
@@ -881,7 +881,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   (result?.rows || []).some((row) => !isNumericValue(row?.[columnIndex]));
                                 return (
                                   <div key={metricField.key}>
-                                    <div className="grid min-w-[860px] grid-cols-[1.2fr_1.2fr_1.2fr_1fr_1.6fr_64px] items-start gap-2 py-2">
+                                    <div className="flex items-start gap-2 py-2">
+                                    <div className="grid min-w-[860px] flex-1 grid-cols-[1.2fr_1.2fr_1.2fr_1fr_1.6fr_64px] items-start gap-2">
                                       <Form.Item
                                         className="mb-0"
                                         name={[metricField.name, 'value_column']}
@@ -916,6 +917,62 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                         {t('common.delete')}
                                       </Button>
                                     </div>
+                                    {metricIndex === 0 ? (
+                                      <div className="flex flex-none items-center gap-2">
+                                        <Tooltip title={t('monitor.integrations.sqlDimensionHint')}>
+                                          <span className="flex-none text-[13px] text-[var(--color-text-2)]">{t('monitor.integrations.sqlLabelColumns')}</span>
+                                        </Tooltip>
+                                        {(Array.isArray(watchedQueries?.[queryField.name]?.label_columns)
+                                          ? watchedQueries[queryField.name].label_columns
+                                          : []
+                                        ).map((dimValue: unknown, dimensionIndex: number) => (
+                                          <div
+                                            key={dimensionIndex}
+                                            className="inline-flex h-[34px] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] pl-1 pr-1"
+                                          >
+                                            <Input
+                                              variant="borderless"
+                                              className="px-2"
+                                              value={String(dimValue ?? '')}
+                                              style={{ width: Math.min(240, Math.max(64, String(dimValue ?? '').length * 9 + 28)) }}
+                                              placeholder={chinese ? '维度列名' : 'Dimension column'}
+                                              onChange={(event) => {
+                                                const path = ['queries', queryField.name, 'label_columns'];
+                                                const current = Array.isArray(form.getFieldValue(path)) ? [...form.getFieldValue(path)] : [];
+                                                current[dimensionIndex] = event.target.value;
+                                                form.setFieldValue(path, current);
+                                              }}
+                                            />
+                                            <button
+                                              type="button"
+                                              aria-label={t('common.delete')}
+                                              className="flex h-4 w-4 flex-none items-center justify-center text-[16px] leading-4 text-[#f5483b] hover:opacity-70"
+                                              onClick={() => {
+                                                const path = ['queries', queryField.name, 'label_columns'];
+                                                const current = Array.isArray(form.getFieldValue(path)) ? [...form.getFieldValue(path)] : [];
+                                                current.splice(dimensionIndex, 1);
+                                                form.setFieldValue(path, current);
+                                              }}
+                                            >
+                                              ×
+                                            </button>
+                                          </div>
+                                        ))}
+                                        <Button
+                                          type="link"
+                                          className="px-0"
+                                          icon={<PlusOutlined />}
+                                          onClick={() => {
+                                            const path = ['queries', queryField.name, 'label_columns'];
+                                            const current = Array.isArray(form.getFieldValue(path)) ? [...form.getFieldValue(path)] : [];
+                                            form.setFieldValue(path, [...current, '']);
+                                          }}
+                                        >
+                                          {t('monitor.integrations.sqlAddDimension')}
+                                        </Button>
+                                      </div>
+                                    ) : null}
+                                    </div>
                                     {nonNumeric ? (
                                       <div className="pb-2 text-[12px] text-[#ff4d4f]">
                                         {t('monitor.integrations.sqlDebugNonNumeric')}
@@ -928,49 +985,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         )}
                       </Form.List>
 
-                      <Form.List name={[queryField.name, 'label_columns']}>
-                        {(dimensionFields, dimensionOps) => (
-                          <div className="mb-4">
-                            <div className="mb-2 flex flex-wrap items-center gap-2">
-                              <span className="flex-none text-[13px] text-[var(--color-text-2)]">{t('monitor.integrations.sqlLabelColumns')}</span>
-                                {dimensionFields.map((dimensionField) => {
-                                  const dimValue = String(
-                                    watchedQueries?.[queryIndex]?.label_columns?.[dimensionField.name] ?? ''
-                                  );
-                                  return (
-                                    <div
-                                      key={dimensionField.key}
-                                      className="inline-flex h-[34px] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] pl-1 pr-1"
-                                    >
-                                      <Form.Item className="mb-0" name={dimensionField.name}>
-                                        <Input
-                                          variant="borderless"
-                                          className="px-2"
-                                          style={{ width: Math.min(240, Math.max(64, dimValue.length * 9 + 28)) }}
-                                          placeholder={chinese ? '维度列名' : 'Dimension column'}
-                                        />
-                                      </Form.Item>
-                                      <button
-                                        type="button"
-                                        aria-label={t('common.delete')}
-                                        className="flex h-4 w-4 flex-none items-center justify-center text-[16px] leading-4 text-[#f5483b] hover:opacity-70"
-                                        onClick={() => dimensionOps.remove(dimensionField.name)}
-                                      >
-                                        ×
-                                      </button>
-                                    </div>
-                                  );
-                                })}
-                            </div>
-                            <Button type="link" className="px-0" icon={<PlusOutlined />} onClick={() => dimensionOps.add('')}>
-                              {t('monitor.integrations.sqlAddDimension')}
-                            </Button>
-                            <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
-                              {t('monitor.integrations.sqlDimensionHint')}
-                            </div>
-                          </div>
-                        )}
-                      </Form.List>
                             </div>
                             <Button
                               type="link"

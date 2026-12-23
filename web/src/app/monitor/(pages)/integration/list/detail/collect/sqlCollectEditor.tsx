@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import CredentialPicker from '@/components/credential-picker';
-import { Button, Cascader, Form, Input, Select, Spin, Table, Tooltip, message } from 'antd';
+import { Button, Cascader, Form, Input, Modal, Select, Spin, Table, Tooltip, message } from 'antd';
 import { PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useCommon } from '@/app/monitor/context/common';
@@ -13,6 +13,7 @@ import { useTranslation } from '@/utils/i18n';
 export const SQL_EDIT_QUERY_STORAGE_PREFIX = 'custom-sql-edit-query:';
 
 const SQL_DEBUG_CONNECTION_PREFIX = 'custom-sql-debug-connection:';
+const SQL_DEBUG_MODAL_PREFIX = 'custom-sql-debug-modal-open:';
 const MANUAL_CREDENTIAL_VALUE = '__credential_manual__';
 
 interface RememberedDebugConnection {
@@ -362,6 +363,30 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const [instances, setInstances] = useState<DebugInstance[]>([]);
   const [nodes, setNodes] = useState<DebugNode[]>([]);
   const [debugState, setDebugState] = useState<Record<string, QueryDebugState>>({});
+  // 调试连接整页共用：所有查询共用同一份连接，密码只留在内存。
+  const [debugConn, setDebugConn] = useState<QueryDebugState | null>(null);
+  const [debugTargetsLoaded, setDebugTargetsLoaded] = useState(false);
+  // 调试弹窗是否打开：按插件记在 localStorage，刷新或新增查询后保持。
+  const [debugModalOpen, setDebugModalOpen] = useState(false);
+
+  useEffect(() => {
+    let open = false;
+    try {
+      open = localStorage.getItem(SQL_DEBUG_MODAL_PREFIX + pluginId) === '1';
+    } catch {
+      open = false;
+    }
+    setDebugModalOpen(open);
+  }, [pluginId]);
+
+  const setDebugModal = (open: boolean) => {
+    setDebugModalOpen(open);
+    try {
+      localStorage.setItem(SQL_DEBUG_MODAL_PREFIX + pluginId, open ? '1' : '0');
+    } catch {
+      // 浏览器禁用存储时忽略。
+    }
+  };
   const watchedQueries = Form.useWatch('queries', form);
 
   const unitList = useMemo(
@@ -417,8 +442,19 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       .catch(() => {
         setInstances([]);
         setNodes([]);
-      });
+      })
+      .finally(() => setDebugTargetsLoaded(true));
   }, [pluginId]);
+
+  useEffect(() => {
+    setDebugConn(null);
+    setDebugTargetsLoaded(false);
+  }, [pluginId]);
+
+  useEffect(() => {
+    if (!debugTargetsLoaded || debugConn) return;
+    setDebugConn(blankDebug(instances.length > 0));
+  }, [debugTargetsLoaded, debugConn, instances, nodes, dbType]);
 
   const toForm = (queries: any[] = [], units: any[] = unitList) =>
     queries.map((query) => ({
@@ -483,6 +519,10 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     }));
   };
 
+  const patchConn = (patch: Partial<QueryDebugState>) => {
+    setDebugConn((current) => ({ ...(current || blankDebug(instances.length > 0)), ...patch }));
+  };
+
   const blankDebug = (hasInstances: boolean): QueryDebugState => {
     const remembered = readRememberedConnection(pluginId);
     const defaultPort = dbType === 'postgres' ? '5432' : dbType === 'mysql' ? '3306' : dbType === 'mssql' ? '1433' : dbType === 'oracle' ? '1521' : '';
@@ -502,16 +542,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     };
   };
 
-  const openDebug = (key: string) => {
-    const existing = debugState[key];
-    if (existing) {
-      patchDebug(key, { panelOpen: true });
-      return;
-    }
-    setDebugState((current) => ({
-      ...current,
-      [key]: { ...blankDebug(instances.length > 0), panelOpen: true }
-    }));
+  const toggleDebug = () => {
+    setDebugModal(!debugModalOpen);
   };
 
   const startDebug = async (key: string, queryIndex: number) => {
@@ -521,7 +553,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       message.error(t('common.required'));
       return;
     }
-    const state = debugState[key] || blankDebug(instances.length > 0);
+    const state = debugConn || blankDebug(instances.length > 0);
     const mode = instances.length === 0 ? 'temp' : state.mode;
     if (mode === 'instance' && !state.instanceId) {
       message.error(t('monitor.integrations.sqlDebugInstanceLabel'));
@@ -564,15 +596,12 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       }
       patchDebug(key, {
         running: false,
-        panelOpen: true,
         result: data,
-        sqlAtDebug: sql,
-        password: mode === 'temp' ? state.password : ''
+        sqlAtDebug: sql
       });
     } catch (error: any) {
       patchDebug(key, {
         running: false,
-        panelOpen: true,
         sqlAtDebug: sql,
         result: {
           success: false,
@@ -639,6 +668,49 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     return '';
   };
 
+  const removeQueryAt = (
+    queryIndex: number,
+    total: number,
+    remove: (index: number | number[]) => void
+  ) => {
+    remove(queryIndex);
+    const remaining = total - 1;
+    setSelectedIndex((current) => {
+      if (remaining <= 0) return 0;
+      // 删除当前项：优先选后一条，删的是最后一条时选前一条。
+      if (queryIndex === current) return Math.min(queryIndex, remaining - 1);
+      // 删除当前项之前的一条：当前项前移一位。
+      if (queryIndex < current) return current - 1;
+      return current;
+    });
+  };
+
+  const requestRemoveQuery = (
+    queryIndex: number,
+    total: number,
+    remove: (index: number | number[]) => void
+  ) => {
+    const query = form.getFieldValue(['queries', queryIndex]) || {};
+    // 空白查询：没有填写 SQL，也没有指标，直接删除。
+    const blank = !String(query.sql || '').trim() && metricsAreEmpty(query.metrics);
+    if (blank) {
+      removeQueryAt(queryIndex, total, remove);
+      return;
+    }
+    Modal.confirm({
+      title: t('monitor.integrations.sqlDeleteQueryTitle', chinese ? '删除查询' : 'Delete query'),
+      content: t(
+        'monitor.integrations.sqlDeleteQueryConfirm',
+        chinese ? '确定删除这条查询吗？删除后不能恢复。' : 'Delete this query? This cannot be undone.'
+      ),
+      centered: true,
+      okText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      okButtonProps: { danger: true },
+      onOk: () => removeQueryAt(queryIndex, total, remove)
+    });
+  };
+
   const dbLabel = DB_LABELS[dbType] || dbType;
   const databaseFieldLabel =
     dbType === 'oracle' ? t('monitor.integrations.sqlDebugServiceName') : t('monitor.integrations.sqlDebugDatabase');
@@ -647,12 +719,14 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     <Spin spinning={loading}>
       <div className="px-[10px] h-[calc(100vh-270px)] overflow-y-auto">
         <div className="mb-4">
-          <div className="mb-2 text-[20px] font-semibold text-[var(--color-text-1)]">
-            {t('monitor.integrations.collect')}
+          <div className="mb-2 flex items-center gap-2.5 text-[20px] font-semibold text-[var(--color-text-1)]">
+            <span>{t('monitor.integrations.collect')}</span>
+            {dbLabel ? (
+              <span className="rounded bg-[#e8f0ff] px-2 text-[13px] font-semibold leading-[22px] text-[#113eea]">{dbLabel}</span>
+            ) : null}
           </div>
           <div className="text-[14px] text-[var(--color-text-2)]">
             {t('monitor.integrations.sqlTemplateHint')}
-            {dbLabel ? ` ${t('monitor.integrations.sqlCurrentDatabase')}：${dbLabel}` : ''}
           </div>
         </div>
         <Form form={form} layout="vertical" initialValues={{ queries: [emptyQuery()] }}>
@@ -675,20 +749,38 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         ? item.metrics.filter((metric: any) => String(metric?.value_column || metric?.metric_id || '').trim()).length
                         : 0;
                       return (
-                        <button
+                        <div
                           key={queryField.key}
-                          type="button"
-                          className={`w-full rounded-md px-2 py-1 text-left ${active ? 'bg-[#e6f4ff]' : 'hover:bg-[var(--color-fill-1,#fafafa)]'}`}
+                          role="button"
+                          tabIndex={0}
+                          className={`w-full cursor-pointer rounded-md px-2 py-1 text-left ${active ? 'bg-[#e6f4ff]' : 'hover:bg-[var(--color-fill-1,#fafafa)]'}`}
                           onClick={() => setSelectedIndex(queryIndex)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') setSelectedIndex(queryIndex);
+                          }}
                         >
-                          <div className={`truncate text-[13px] ${active ? 'font-medium text-[#1677ff]' : 'text-[var(--color-text-1)]'}`}>
-                            {name || t('monitor.integrations.sqlUnnamedQuery')}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className={`truncate text-[13px] ${active ? 'font-medium text-[#1677ff]' : 'text-[var(--color-text-1)]'}`}>
+                              {name || t('monitor.integrations.sqlUnnamedQuery')}
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={t('monitor.integrations.sqlRemoveQuery')}
+                              title={t('monitor.integrations.sqlRemoveQuery')}
+                              className="flex h-[18px] w-[18px] flex-none items-center justify-center text-[18px] leading-[18px] text-[#f5483b] hover:opacity-70"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                requestRemoveQuery(queryIndex, queryFields.length, remove);
+                              }}
+                            >
+                              ×
+                            </button>
                           </div>
                           <div className="text-[12px] text-[var(--color-text-3)]">
                             {active ? `${t('monitor.integrations.sqlCurrentQuery')} · ` : ''}
                             {t('monitor.integrations.sqlMetricCount', '', { count: metricCount })}
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -710,17 +802,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                   return (
                     <div
                       key={queryField.key}
-                      className={`rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-4 ${queryIndex === Math.min(selectedIndex, queryFields.length - 1) ? '' : 'hidden'}`}
+                      className={`flex flex-col gap-4 ${queryIndex === Math.min(selectedIndex, queryFields.length - 1) ? '' : 'hidden'}`}
                     >
-                      <div className="mb-3 flex items-baseline gap-3">
-                        <span className="text-[16px] font-semibold text-[var(--color-text-1)]">
-                          {String(watchedQueries?.[queryIndex]?.query_id || '').trim() || t('monitor.integrations.sqlUnnamedQuery')}
-                        </span>
-                        <span className="text-[12px] text-[var(--color-text-3)]">
-                          {t('monitor.integrations.sqlQueryPosition', '', { index: queryIndex + 1, count: queryFields.length })}
-                        </span>
-                      </div>
-                      <div className="mb-4 rounded-md border border-[var(--color-border)] p-4">
+                      <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-4">
                         <SectionTitle title={t('monitor.integrations.sqlSectionQueryContent')} />
                       <div className="mb-3 flex items-start justify-between gap-3">
                         <Form.Item
@@ -739,24 +823,12 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           <Input className="w-[260px]" placeholder="pending_orders" />
                         </Form.Item>
                         <div className="flex items-center gap-3 pt-[30px]">
-                          <Button type="primary" loading={!!state?.running} onClick={() => openDebug(key)}>
+                          <Button type="primary" loading={!!state?.running} onClick={toggleDebug}>
                             {state?.running
                               ? t('monitor.integrations.trialRunSpinning')
                               : state?.result
                                 ? t('monitor.integrations.reTrialRun')
                                 : t('monitor.integrations.trialRun')}
-                          </Button>
-                          <Button
-                            type="link"
-                            danger
-                            onClick={() => {
-                              remove(queryField.name);
-                              // 选中相邻一条：优先后面一条，删的是最后一条时选前一条。
-                              const remaining = queryFields.length - 1;
-                              setSelectedIndex(remaining <= 0 ? 0 : Math.min(queryIndex, remaining - 1));
-                            }}
-                          >
-                            {t('monitor.integrations.sqlRemoveQuery')}
                           </Button>
                         </div>
                       </div>
@@ -766,7 +838,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         rules={[{ required: true, message: t('common.required') }]}
                       >
                         <Input.TextArea
-                          rows={6}
+                          rows={14}
                           className="font-mono"
                           style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' }}
                           placeholder="SELECT region, status, pending_count, amount FROM orders"
@@ -775,191 +847,42 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
 
                       </div>
 
-                      <div className="mb-4 rounded-md border border-[var(--color-border)] p-4">
-                        <SectionTitle
-                          title={t('monitor.integrations.sqlSectionDebug')}
-                          hint={t('monitor.integrations.sqlDebugPanelHint')}
-                        />
-                      {state?.panelOpen ? (
-                        <div className="mb-4 rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1,#fafafa)] p-4">
-                          {instances.length > 0 ? (
-                            <div className="mb-3 inline-flex rounded-md bg-[var(--color-fill-2,#f0f0f0)] p-1">
-                              <Button
-                                size="small"
-                                type={state.mode === 'instance' ? 'primary' : 'text'}
-                                onClick={() =>
-                                  patchDebug(key, {
-                                    mode: 'instance',
-                                    instanceId: state.instanceId || instances[0]?.id,
-                                    nodeId: state.nodeId || instances.find((item) => item.id === (state.instanceId || instances[0]?.id))?.node_id
-                                  })
-                                }
-                              >
-                                {t('monitor.integrations.sqlDebugInstance')}
-                              </Button>
-                              <Button
-                                size="small"
-                                type={state.mode === 'temp' ? 'primary' : 'text'}
-                                onClick={() => patchDebug(key, { mode: 'temp', nodeId: state.nodeId || nodes[0]?.id })}
-                              >
-                                {t('monitor.integrations.sqlDebugTemp')}
-                              </Button>
-                            </div>
-                          ) : null}
-                          {instances.length > 0 && state.mode === 'instance' ? (
-                            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                              <div>
-                                <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugInstanceLabel')}</div>
-                                <Select
-                                  className="w-full"
-                                  value={state.instanceId}
-                                  options={instances.map((item) => ({
-                                    value: item.id,
-                                    label: [item.name, [item.host, item.port].filter(Boolean).join(':'), item.database]
-                                      .filter(Boolean)
-                                      .join(' · ')
-                                  }))}
-                                  onChange={(value) => {
-                                    const picked = instances.find((item) => item.id === value);
-                                    patchDebug(key, { instanceId: value, nodeId: picked?.node_id || state.nodeId });
-                                  }}
-                                />
-                                <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
-                                  {t('monitor.integrations.sqlDebugInstanceHint')}
-                                </div>
-                              </div>
-                              <div>
-                                <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugNode')}</div>
-                                <Select
-                                  className="w-full"
-                                  value={state.nodeId}
-                                  options={nodes.map((node) => ({ value: node.id, label: node.name }))}
-                                  onChange={(value) => patchDebug(key, { nodeId: value })}
-                                />
-                                <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
-                                  {t('monitor.integrations.sqlDebugNodeHint')}
-                                </div>
-                              </div>
-                            </div>
-                          ) : (
-                            <div>
-                              {instances.length === 0 ? null : (
-                                <div className="mb-2 text-[12px] text-[var(--color-text-3)]">
-                                  {t('monitor.integrations.sqlDebugTempHint')}
-                                </div>
-                              )}
-                              {instances.length === 0 ? (
-                                <div className="mb-2 text-[12px] text-[var(--color-text-3)]">
-                                  {t('monitor.integrations.sqlDebugTempHint')}
-                                </div>
-                              ) : null}
-                              <div className="mb-3">
-                                <div className="mb-1 text-[13px]">{t('monitor.integrations.credentialPick', '凭据')}</div>
-                                <CredentialPicker
-                                  category="database"
-                                  types={['sql']}
-                                  value={state.credentialId || MANUAL_CREDENTIAL_VALUE}
-                                  manualOption={{
-                                    value: MANUAL_CREDENTIAL_VALUE,
-                                    label: t('monitor.integrations.credentialManual', '手动填写'),
-                                    searchText: t('monitor.integrations.credentialManual', '手动填写'),
-                                    groupLabel: t('monitor.integrations.credentialSaved', '已有凭据'),
-                                    emptyText: t('monitor.integrations.credentialEmpty', '暂无凭据')
-                                  }}
-                                  onChange={(next) =>
-                                    patchDebug(key, { credentialId: !next || next === MANUAL_CREDENTIAL_VALUE ? '' : String(next) })
-                                  }
-                                />
-                                {state.credentialId ? (
-                                  <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
-                                    {t('monitor.integrations.credentialVaultManagedHint', '密码由凭据库管理')}
-                                  </div>
-                                ) : null}
-                              </div>
-                              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                                <label className="block">
-                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugHost')}</div>
-                                  <Input value={state.host} onChange={(event) => patchDebug(key, { host: event.target.value })} />
-                                </label>
-                                <label className="block">
-                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPort')}</div>
-                                  <Input value={state.port} onChange={(event) => patchDebug(key, { port: event.target.value })} />
-                                </label>
-                                <label className="block">
-                                  <div className="mb-1 text-[13px]">{databaseFieldLabel}</div>
-                                  <Input value={state.database} onChange={(event) => patchDebug(key, { database: event.target.value })} />
-                                </label>
-                                {state.credentialId ? null : (
-                                  <>
-                                    <label className="block">
-                                      <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugUsername')}</div>
-                                      <Input value={state.username} onChange={(event) => patchDebug(key, { username: event.target.value })} />
-                                    </label>
-                                    <label className="block">
-                                      <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPassword')}</div>
-                                      <Input.Password
-                                        value={state.password}
-                                        onChange={(event) => patchDebug(key, { password: event.target.value })}
-                                      />
-                                    </label>
-                                  </>
-                                )}
-                                <label className="block">
-                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugNode')}</div>
-                                  <Select
-                                    className="w-full"
-                                    value={state.nodeId}
-                                    options={nodes.map((node) => ({ value: node.id, label: node.name }))}
-                                    onChange={(value) => patchDebug(key, { nodeId: value })}
-                                  />
-                                </label>
-                              </div>
-                            </div>
-                          )}
-                          <div className="mt-4 flex justify-end gap-2">
-                            <Button onClick={() => patchDebug(key, { panelOpen: false })}>
-                              {t('monitor.integrations.sqlDebugCancel')}
-                            </Button>
-                            <Button type="primary" loading={state.running} onClick={() => startDebug(key, queryIndex)}>
-                              {state.running ? t('monitor.integrations.trialRunSpinning') : t('monitor.integrations.sqlDebugStart')}
-                            </Button>
-                          </div>
-                        </div>
-                      ) : null}
-
-                      {state?.result ? (
-                        <DebugResultBlock
-                          result={state.result}
-                          stale={stale(key, querySql(queryIndex))}
-                          labels={splitColumns(form.getFieldValue(['queries', queryField.name, 'label_columns']))}
-                          values={(form.getFieldValue(['queries', queryField.name, 'metrics']) || [])
-                            .map((metric: any) => metric?.value_column)
-                            .filter(Boolean)}
-                          onPick={(column, as) => applyColumn(queryField.name, key, column, as)}
-                          t={t}
-                          errorTitle={errorTitle}
-                        />
-                      ) : null}
-                      </div>
-
-                      <div className="rounded-md border border-[var(--color-border)] p-4">
+                      <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-4">
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
                       <div className="mb-2 text-[14px] font-medium">{t('monitor.integrations.sqlLabelColumns')}</div>
                       <Form.List name={[queryField.name, 'label_columns']}>
                         {(dimensionFields, dimensionOps) => (
                           <div className="mb-4">
                             {dimensionFields.length ? (
-                              <div className="mb-1 flex flex-col gap-2">
-                                {dimensionFields.map((dimensionField) => (
-                                  <div key={dimensionField.key} className="flex items-start gap-2">
-                                    <Form.Item className="mb-0 w-[280px] max-w-full" name={dimensionField.name}>
-                                      <Input placeholder={chinese ? '维度列名' : 'Dimension column'} />
-                                    </Form.Item>
-                                    <Button type="link" danger onClick={() => dimensionOps.remove(dimensionField.name)}>
-                                      {t('common.delete')}
-                                    </Button>
-                                  </div>
-                                ))}
+                              <div className="mb-2 flex flex-wrap items-center gap-2">
+                                {dimensionFields.map((dimensionField) => {
+                                  const dimValue = String(
+                                    watchedQueries?.[queryIndex]?.label_columns?.[dimensionField.name] ?? ''
+                                  );
+                                  return (
+                                    <div
+                                      key={dimensionField.key}
+                                      className="inline-flex h-[34px] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] pl-1 pr-1"
+                                    >
+                                      <Form.Item className="mb-0" name={dimensionField.name}>
+                                        <Input
+                                          variant="borderless"
+                                          className="px-2"
+                                          style={{ width: Math.min(240, Math.max(64, dimValue.length * 9 + 28)) }}
+                                          placeholder={chinese ? '维度列名' : 'Dimension column'}
+                                        />
+                                      </Form.Item>
+                                      <button
+                                        type="button"
+                                        aria-label={t('common.delete')}
+                                        className="flex h-4 w-4 flex-none items-center justify-center text-[16px] leading-4 text-[#f5483b] hover:opacity-70"
+                                        onClick={() => dimensionOps.remove(dimensionField.name)}
+                                      >
+                                        ×
+                                      </button>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             ) : null}
                             <Button type="link" className="px-0" icon={<PlusOutlined />} onClick={() => dimensionOps.add('')}>
@@ -1052,6 +975,196 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                     </div>
                   );
                 })}
+                {(() => {
+                  const currentIndex = Math.min(selectedIndex, queryFields.length - 1);
+                  const currentField = queryFields[currentIndex];
+                  if (!currentField) return null;
+                  const key = String(currentField.key);
+                  const state = debugState[key];
+                  const conn = debugConn || blankDebug(instances.length > 0);
+                  return (
+                    <Modal
+                      open={debugModalOpen}
+                      width={720}
+                      centered
+                      footer={null}
+                      maskClosable={false}
+                      onCancel={() => setDebugModal(false)}
+                      title={
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span>{t('monitor.integrations.sqlSectionDebug')}</span>
+                          <span className="text-[12px] font-normal text-[var(--color-text-3)]">
+                            {t('monitor.integrations.sqlDebugPanelHint')}
+                          </span>
+                        </div>
+                      }
+                    >
+                          <div className="rounded-md bg-[var(--color-fill-1,#fafafa)] p-4">
+                            {instances.length > 0 ? (
+                              <div className="mb-3 inline-flex rounded-md bg-[var(--color-fill-2,#f0f0f0)] p-1">
+                                <Button
+                                  size="small"
+                                  type={conn.mode === 'instance' ? 'primary' : 'text'}
+                                  onClick={() =>
+                                    patchConn({
+                                      mode: 'instance',
+                                      instanceId: conn.instanceId || instances[0]?.id,
+                                      nodeId: conn.nodeId || instances.find((item) => item.id === (conn.instanceId || instances[0]?.id))?.node_id
+                                    })
+                                  }
+                                >
+                                  {t('monitor.integrations.sqlDebugInstance')}
+                                </Button>
+                                <Button
+                                  size="small"
+                                  type={conn.mode === 'temp' ? 'primary' : 'text'}
+                                  onClick={() => patchConn({ mode: 'temp', nodeId: conn.nodeId || nodes[0]?.id })}
+                                >
+                                  {t('monitor.integrations.sqlDebugTemp')}
+                                </Button>
+                              </div>
+                            ) : null}
+                            {instances.length > 0 && conn.mode === 'instance' ? (
+                              <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                                <div>
+                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugInstanceLabel')}</div>
+                                  <Select
+                                    className="w-full"
+                                    value={conn.instanceId}
+                                    options={instances.map((item) => ({
+                                      value: item.id,
+                                      label: [item.name, [item.host, item.port].filter(Boolean).join(':'), item.database]
+                                        .filter(Boolean)
+                                        .join(' · ')
+                                    }))}
+                                    onChange={(value) => {
+                                      const picked = instances.find((item) => item.id === value);
+                                      patchConn({ instanceId: value, nodeId: picked?.node_id || conn.nodeId });
+                                    }}
+                                  />
+                                  <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
+                                    {t('monitor.integrations.sqlDebugInstanceHint')}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugNode')}</div>
+                                  <Select
+                                    className="w-full"
+                                    value={conn.nodeId}
+                                    options={nodes.map((node) => ({ value: node.id, label: node.name }))}
+                                    onChange={(value) => patchConn({ nodeId: value })}
+                                  />
+                                  <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
+                                    {t('monitor.integrations.sqlDebugNodeHint')}
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div>
+                                {instances.length === 0 ? null : (
+                                  <div className="mb-2 text-[12px] text-[var(--color-text-3)]">
+                                    {t('monitor.integrations.sqlDebugTempHint')}
+                                  </div>
+                                )}
+                                {instances.length === 0 ? (
+                                  <div className="mb-2 text-[12px] text-[var(--color-text-3)]">
+                                    {t('monitor.integrations.sqlDebugTempHint')}
+                                  </div>
+                                ) : null}
+                                <div className="mb-3 grid grid-cols-2 gap-x-4">
+                                  <div className="min-w-0">
+                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.credentialPick', '凭据')}</div>
+                                  {/* 右侧刷新按钮约占 40px，向右伸出，使凭据下拉框与下方字段同宽。 */}
+                                  <div className="w-[calc(100%+40px)]">
+                                  <CredentialPicker
+                                    category="database"
+                                    types={['sql']}
+                                    value={conn.credentialId || MANUAL_CREDENTIAL_VALUE}
+                                    manualOption={{
+                                      value: MANUAL_CREDENTIAL_VALUE,
+                                      label: t('monitor.integrations.credentialManual', '手动填写'),
+                                      searchText: t('monitor.integrations.credentialManual', '手动填写'),
+                                      groupLabel: t('monitor.integrations.credentialSaved', '已有凭据'),
+                                      emptyText: t('monitor.integrations.credentialEmpty', '暂无凭据')
+                                    }}
+                                    onChange={(next) =>
+                                      patchConn({ credentialId: !next || next === MANUAL_CREDENTIAL_VALUE ? '' : String(next) })
+                                    }
+                                  />
+                                  </div>
+                                  {conn.credentialId ? (
+                                    <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
+                                      {t('monitor.integrations.credentialVaultManagedHint', '密码由凭据库管理')}
+                                    </div>
+                                  ) : null}
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                                  <label className="block min-w-0">
+                                    <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugHost')}</div>
+                                    <Input value={conn.host} onChange={(event) => patchConn({ host: event.target.value })} />
+                                  </label>
+                                  <label className="block min-w-0">
+                                    <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPort')}</div>
+                                    <Input value={conn.port} onChange={(event) => patchConn({ port: event.target.value })} />
+                                  </label>
+                                  <label className="block min-w-0">
+                                    <div className="mb-1 text-[13px]">{databaseFieldLabel}</div>
+                                    <Input value={conn.database} onChange={(event) => patchConn({ database: event.target.value })} />
+                                  </label>
+                                  {conn.credentialId ? null : (
+                                    <>
+                                      <label className="block min-w-0">
+                                        <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugUsername')}</div>
+                                        <Input value={conn.username} onChange={(event) => patchConn({ username: event.target.value })} />
+                                      </label>
+                                      <label className="block min-w-0">
+                                        <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPassword')}</div>
+                                        <Input.Password
+                                          value={conn.password}
+                                          onChange={(event) => patchConn({ password: event.target.value })}
+                                        />
+                                      </label>
+                                    </>
+                                  )}
+                                  <label className="block min-w-0">
+                                    <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugNode')}</div>
+                                    <Select
+                                      className="w-full"
+                                      value={conn.nodeId}
+                                      options={nodes.map((node) => ({ value: node.id, label: node.name }))}
+                                      onChange={(value) => patchConn({ nodeId: value })}
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            )}
+                            <div className="mt-4 flex justify-end gap-2">
+                              <Button onClick={() => setDebugModal(false)}>
+                                {t('monitor.integrations.sqlDebugCancel')}
+                              </Button>
+                              <Button type="primary" loading={!!state?.running} onClick={() => startDebug(key, currentIndex)}>
+                                {state?.running ? t('monitor.integrations.trialRunSpinning') : t('monitor.integrations.sqlDebugStart')}
+                              </Button>
+                            </div>
+                          </div>
+
+                        {state?.result ? (
+                          <DebugResultBlock
+                            result={state.result}
+                            stale={stale(key, querySql(currentIndex))}
+                            labels={splitColumns(form.getFieldValue(['queries', currentField.name, 'label_columns']))}
+                            values={(form.getFieldValue(['queries', currentField.name, 'metrics']) || [])
+                              .map((metric: any) => metric?.value_column)
+                              .filter(Boolean)}
+                            onPick={(column, as) => applyColumn(currentField.name, key, column, as)}
+                            t={t}
+                            errorTitle={errorTitle}
+                          />
+                        ) : null}
+                    </Modal>
+                  );
+                })()}
                 </div>
               </div>
             )}

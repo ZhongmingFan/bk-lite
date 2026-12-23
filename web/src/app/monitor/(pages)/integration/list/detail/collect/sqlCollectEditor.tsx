@@ -855,50 +855,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
                       <div className="mb-2 text-[14px] font-medium">{chinese ? '指标' : 'Metrics'}</div>
 
-                      <Form.List name={[queryField.name, 'label_columns']}>
-                        {(dimensionFields, dimensionOps) => (
-                          <div className="mb-4">
-                            <div className="mb-2 flex flex-wrap items-center gap-2">
-                              <span className="flex-none text-[13px] text-[var(--color-text-2)]">{t('monitor.integrations.sqlLabelColumns')}</span>
-                                {dimensionFields.map((dimensionField) => {
-                                  const dimValue = String(
-                                    watchedQueries?.[queryIndex]?.label_columns?.[dimensionField.name] ?? ''
-                                  );
-                                  return (
-                                    <div
-                                      key={dimensionField.key}
-                                      className="inline-flex h-[34px] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] pl-1 pr-1"
-                                    >
-                                      <Form.Item className="mb-0" name={dimensionField.name}>
-                                        <Input
-                                          variant="borderless"
-                                          className="px-2"
-                                          style={{ width: Math.min(240, Math.max(64, dimValue.length * 9 + 28)) }}
-                                          placeholder={chinese ? '维度列名' : 'Dimension column'}
-                                        />
-                                      </Form.Item>
-                                      <button
-                                        type="button"
-                                        aria-label={t('common.delete')}
-                                        className="flex h-4 w-4 flex-none items-center justify-center text-[16px] leading-4 text-[#f5483b] hover:opacity-70"
-                                        onClick={() => dimensionOps.remove(dimensionField.name)}
-                                      >
-                                        ×
-                                      </button>
-                                    </div>
-                                  );
-                                })}
-                            </div>
-                            <Button type="link" className="px-0" icon={<PlusOutlined />} onClick={() => dimensionOps.add('')}>
-                              {t('monitor.integrations.sqlAddDimension')}
-                            </Button>
-                            <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
-                              {t('monitor.integrations.sqlDimensionHint')}
-                            </div>
-                          </div>
-                        )}
-                      </Form.List>
-
                       <Form.List name={[queryField.name, 'metrics']}>
                         {(metricFields, metricOps) => (
                           <div>
@@ -971,6 +927,50 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                             <Button type="link" icon={<PlusOutlined />} onClick={() => metricOps.add(emptyMetric())}>
                               {t('monitor.integrations.sqlAddMetric')}
                             </Button>
+                          </div>
+                        )}
+                      </Form.List>
+
+                      <Form.List name={[queryField.name, 'label_columns']}>
+                        {(dimensionFields, dimensionOps) => (
+                          <div className="mb-4">
+                            <div className="mb-2 flex flex-wrap items-center gap-2">
+                              <span className="flex-none text-[13px] text-[var(--color-text-2)]">{t('monitor.integrations.sqlLabelColumns')}</span>
+                                {dimensionFields.map((dimensionField) => {
+                                  const dimValue = String(
+                                    watchedQueries?.[queryIndex]?.label_columns?.[dimensionField.name] ?? ''
+                                  );
+                                  return (
+                                    <div
+                                      key={dimensionField.key}
+                                      className="inline-flex h-[34px] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] pl-1 pr-1"
+                                    >
+                                      <Form.Item className="mb-0" name={dimensionField.name}>
+                                        <Input
+                                          variant="borderless"
+                                          className="px-2"
+                                          style={{ width: Math.min(240, Math.max(64, dimValue.length * 9 + 28)) }}
+                                          placeholder={chinese ? '维度列名' : 'Dimension column'}
+                                        />
+                                      </Form.Item>
+                                      <button
+                                        type="button"
+                                        aria-label={t('common.delete')}
+                                        className="flex h-4 w-4 flex-none items-center justify-center text-[16px] leading-4 text-[#f5483b] hover:opacity-70"
+                                        onClick={() => dimensionOps.remove(dimensionField.name)}
+                                      >
+                                        ×
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                            <Button type="link" className="px-0" icon={<PlusOutlined />} onClick={() => dimensionOps.add('')}>
+                              {t('monitor.integrations.sqlAddDimension')}
+                            </Button>
+                            <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
+                              {t('monitor.integrations.sqlDimensionHint')}
+                            </div>
                           </div>
                         )}
                       </Form.List>

@@ -105,6 +105,192 @@ const isNumericValue = (value: unknown) => {
   return /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(text);
 };
 
+
+const splitTopLevel = (text: string, separator = ',') => {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = '';
+  let current = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '\`') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (ch === separator && depth === 0) {
+      parts.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+};
+
+const stripSqlNoise = (sql: string) =>
+  String(sql || '')
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ');
+
+const findKeyword = (text: string, keyword: RegExp, from = 0) => {
+  let depth = 0;
+  let quote = '';
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '\`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth -= 1;
+    else if (depth === 0 && keyword.test(text.slice(i)) && (i === 0 || /\s|\)/.test(text[i - 1]))) {
+      const match = text.slice(i).match(keyword);
+      if (match) return { index: i, length: match[0].length };
+    }
+  }
+  return null;
+};
+
+const normalizeExpr = (expr: string) =>
+  String(expr || '')
+    .replace(/[\`"\[\]]/g, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+
+const stripQualifier = (expr: string) => normalizeExpr(expr).replace(/^[a-z0-9_]+\.(?=[a-z0-9_]+$)/, '');
+
+interface SelectItem {
+  expr: string;
+  alias: string;
+}
+
+const parseSelectItems = (sql: string): SelectItem[] => {
+  const text = stripSqlNoise(sql);
+  const select = findKeyword(text, /^select\b/i);
+  if (!select) return [];
+  let start = select.index + select.length;
+  const distinct = text.slice(start).match(/^\s*(distinct|all)\b/i);
+  if (distinct) start += distinct[0].length;
+  const from = findKeyword(text, /^from\b/i, start);
+  const list = text.slice(start, from ? from.index : undefined);
+  return splitTopLevel(list).map((item) => {
+    const asMatch = item.match(/^([\s\S]+?)\s+as\s+([^\s]+)$/i);
+    if (asMatch) return { expr: asMatch[1].trim(), alias: asMatch[2].trim() };
+    const implicit = item.match(/^([\s\S]*[)\w\`"'\]])\s+([A-Za-z_\`"\[][\w$\`"\[\]]*)$/);
+    if (implicit && !/\b(end|distinct)\s*$/i.test(implicit[1])) {
+      return { expr: implicit[1].trim(), alias: implicit[2].trim() };
+    }
+    const bare = item.trim();
+    const tail = bare.match(/([^\s.]+)$/);
+    return { expr: bare, alias: bare === '*' ? '' : tail ? tail[1] : bare };
+  });
+};
+
+const parseGroupBy = (sql: string): string[] | null => {
+  const text = stripSqlNoise(sql);
+  const group = findKeyword(text, /^group\s+by\b/i);
+  if (!group) return null;
+  const start = group.index + group.length;
+  let end = text.length;
+  for (const keyword of [/^having\b/i, /^order\s+by\b/i, /^limit\b/i, /^offset\b/i, /^union\b/i, /^fetch\b/i, /^for\b/i]) {
+    const found = findKeyword(text, keyword, start);
+    if (found && found.index < end) end = found.index;
+  }
+  const items = splitTopLevel(text.slice(start, end));
+  return items.length ? items : null;
+};
+
+const columnHasValues = (rows: any[][], columnIndex: number) =>
+  (rows || []).some((row) => {
+    const value = row?.[columnIndex];
+    return value !== null && value !== undefined && value !== '';
+  });
+
+const columnIsNumeric = (rows: any[][], columnIndex: number) =>
+  columnHasValues(rows, columnIndex) &&
+  (rows || []).every((row) => {
+    const value = row?.[columnIndex];
+    return typeof value !== 'boolean' && isNumericValue(value);
+  });
+
+const columnIsKnownText = (rows: any[][], columnIndex: number) =>
+  columnHasValues(rows, columnIndex) && !columnIsNumeric(rows, columnIndex);
+
+const inferDimensionAndValueColumns = (sql: string, columns: string[], rows: any[][]) => {
+  const groupItems = parseGroupBy(sql);
+  if (groupItems) {
+    const selectItems = parseSelectItems(sql);
+    const dims: string[] = [];
+    groupItems.forEach((item) => {
+      const text = item.trim();
+      let selectIndex = -1;
+      if (/^\d+$/.test(text)) {
+        selectIndex = Number(text) - 1;
+      } else {
+        selectIndex = selectItems.findIndex(
+          (select) =>
+            normalizeExpr(select.alias) === normalizeExpr(text) ||
+            normalizeExpr(select.expr) === normalizeExpr(text) ||
+            stripQualifier(select.expr) === stripQualifier(text) ||
+            stripQualifier(select.alias) === stripQualifier(text)
+        );
+      }
+      let column = '';
+      if (selectIndex >= 0 && selectIndex < columns.length && selectItems.length === columns.length) {
+        column = columns[selectIndex];
+      } else {
+        const direct = columns.find(
+          (candidate) => normalizeExpr(candidate) === normalizeExpr(text) || stripQualifier(candidate) === stripQualifier(text)
+        );
+        column = direct || '';
+      }
+      if (column && !dims.includes(column)) dims.push(column);
+    });
+    if (dims.length) {
+      const values = columns.filter((column, index) => !dims.includes(column) && !columnIsKnownText(rows, index));
+      return { dimensions: dims, values, byGroupBy: true };
+    }
+  }
+  return {
+    dimensions: columns.filter((_, index) => !columnIsNumeric(rows, index)),
+    values: columns.filter((_, index) => columnIsNumeric(rows, index)),
+    byGroupBy: false
+  };
+};
+
+const metricsAreEmpty = (metrics: any) =>
+  !Array.isArray(metrics) ||
+  metrics.length === 0 ||
+  metrics.every(
+    (metric: any) =>
+      !String(metric?.value_column || '').trim() &&
+      !String(metric?.metric_id || '').trim() &&
+      !String(metric?.display_name || '').trim() &&
+      !String(metric?.help || '').trim() &&
+      unitLeaf(metric?.unit) === ''
+  );
+
+const SectionTitle = ({ title, hint }: { title: string; hint?: string }) => (
+  <div className="mb-3 flex flex-wrap items-center gap-2">
+    <span className="inline-block h-[14px] w-[3px] rounded-sm bg-[#1677ff]" />
+    <span className="text-[15px] font-semibold text-[var(--color-text-1)]">{title}</span>
+    {hint ? <span className="text-[12px] text-[var(--color-text-3)]">{hint}</span> : null}
+  </div>
+);
+
 const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const { t, locale } = useTranslation();
   const { getSqlCollectTemplate, updateSqlCollectTemplate, getSqlDebugTargets, debugSqlQuery } = useIntegrationApi();
@@ -113,6 +299,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dbType, setDbType] = useState('');
+  const [saveAttempted, setSaveAttempted] = useState(false);
   const [instances, setInstances] = useState<DebugInstance[]>([]);
   const [nodes, setNodes] = useState<DebugNode[]>([]);
   const [debugState, setDebugState] = useState<Record<string, QueryDebugState>>({});
@@ -193,6 +380,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   });
 
   const handleSave = async () => {
+    setSaveAttempted(true);
     const values = await form.validateFields();
     setSaving(true);
     try {
@@ -281,9 +469,12 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         payload.password = state.password;
       }
       const data = await debugSqlQuery(pluginId, payload);
+      if (data?.success) {
+        fillFromDebugResult(queryIndex, sql, data);
+      }
       patchDebug(key, {
         running: false,
-        panelOpen: false,
+        panelOpen: true,
         result: data,
         sqlAtDebug: sql,
         password: mode === 'temp' ? state.password : ''
@@ -291,7 +482,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     } catch (error: any) {
       patchDebug(key, {
         running: false,
-        panelOpen: false,
+        panelOpen: true,
         sqlAtDebug: sql,
         result: {
           success: false,
@@ -299,6 +490,23 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
           error: error?.message || t('common.operationFailed')
         }
       });
+    }
+  };
+
+  const fillFromDebugResult = (queryIndex: number, sql: string, result: DebugResult) => {
+    const columns = (result.columns || []).map((column) => String(column));
+    if (!columns.length) return;
+    const inferred = inferDimensionAndValueColumns(sql, columns, result.rows || []);
+    const currentLabels = splitColumns(form.getFieldValue(['queries', queryIndex, 'label_columns']));
+    if (!currentLabels.length && inferred.dimensions.length) {
+      form.setFieldValue(['queries', queryIndex, 'label_columns'], inferred.dimensions);
+    }
+    const currentMetrics = form.getFieldValue(['queries', queryIndex, 'metrics']);
+    if (metricsAreEmpty(currentMetrics) && inferred.values.length) {
+      form.setFieldValue(
+        ['queries', queryIndex, 'metrics'],
+        inferred.values.map((column) => ({ ...emptyMetric(), value_column: column, metric_id: column }))
+      );
     }
   };
 
@@ -366,6 +574,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                   const state = debugState[key];
                   return (
                     <div key={queryField.key} className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-4">
+                      <div className="mb-4 rounded-md border border-[var(--color-border)] p-4">
+                        <SectionTitle title={t('monitor.integrations.sqlSectionQueryContent')} />
                       <div className="mb-3 flex items-start justify-between gap-3">
                         <Form.Item
                           className="mb-0"
@@ -408,12 +618,15 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         />
                       </Form.Item>
 
+                      </div>
+
+                      <div className="mb-4 rounded-md border border-[var(--color-border)] p-4">
+                        <SectionTitle
+                          title={t('monitor.integrations.sqlSectionDebug')}
+                          hint={t('monitor.integrations.sqlDebugPanelHint')}
+                        />
                       {state?.panelOpen ? (
                         <div className="mb-4 rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1,#fafafa)] p-4">
-                          <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugPanelTitle')}</div>
-                          <div className="mb-3 text-[12px] text-[var(--color-text-3)]">
-                            {t('monitor.integrations.sqlDebugPanelHint')}
-                          </div>
                           {instances.length > 0 ? (
                             <div className="mb-3 inline-flex rounded-md bg-[var(--color-fill-2,#f0f0f0)] p-1">
                               <Button
@@ -532,6 +745,23 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         </div>
                       ) : null}
 
+                      {state?.result ? (
+                        <DebugResultBlock
+                          result={state.result}
+                          stale={stale(key, querySql(queryIndex))}
+                          labels={splitColumns(form.getFieldValue(['queries', queryField.name, 'label_columns']))}
+                          values={(form.getFieldValue(['queries', queryField.name, 'metrics']) || [])
+                            .map((metric: any) => metric?.value_column)
+                            .filter(Boolean)}
+                          onPick={(column, as) => applyColumn(queryField.name, key, column, as)}
+                          t={t}
+                          errorTitle={errorTitle}
+                        />
+                      ) : null}
+                      </div>
+
+                      <div className="rounded-md border border-[var(--color-border)] p-4">
+                        <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
                       <Form.Item
                         label={t('monitor.integrations.sqlLabelColumns')}
                         name={[queryField.name, 'label_columns']}
@@ -571,6 +801,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                       <Form.Item
                                         className="mb-0"
                                         name={[metricField.name, 'value_column']}
+                                        validateTrigger={saveAttempted ? 'onChange' : []}
                                         rules={[{ required: true, message: t('common.required') }]}
                                       >
                                         <Input />
@@ -578,6 +809,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                       <Form.Item
                                         className="mb-0"
                                         name={[metricField.name, 'metric_id']}
+                                        validateTrigger={saveAttempted ? 'onChange' : []}
                                         rules={[{ required: true, message: t('common.required') }]}
                                       >
                                         <Input />
@@ -618,20 +850,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           </div>
                         )}
                       </Form.List>
-
-                      {state?.result ? (
-                        <DebugResultBlock
-                          result={state.result}
-                          stale={stale(key, querySql(queryIndex))}
-                          labels={splitColumns(form.getFieldValue(['queries', queryField.name, 'label_columns']))}
-                          values={(form.getFieldValue(['queries', queryField.name, 'metrics']) || [])
-                            .map((metric: any) => metric?.value_column)
-                            .filter(Boolean)}
-                          onPick={(column, as) => applyColumn(queryField.name, key, column, as)}
-                          t={t}
-                          errorTitle={errorTitle}
-                        />
-                      ) : null}
+                      </div>
                     </div>
                   );
                 })}
@@ -655,6 +874,13 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     </Spin>
   );
 };
+
+const pickClass = (active: boolean, stale: boolean) =>
+  stale
+    ? 'cursor-not-allowed rounded border border-[var(--color-border)] px-1.5 text-[var(--color-text-4,#bfbfbf)]'
+    : active
+      ? 'cursor-pointer rounded border border-[#1677ff] bg-[#1677ff] px-1.5 text-white'
+      : 'cursor-pointer rounded border border-[#1677ff] bg-white px-1.5 text-[#1677ff] hover:bg-[#e6f4ff]';
 
 const DebugResultBlock = ({
   result,
@@ -719,14 +945,18 @@ const DebugResultBlock = ({
                   <span>{column}</span>
                   <button
                     type="button"
-                    className={dimension ? 'text-[#1677ff]' : 'text-[var(--color-text-3)]'}
+                    disabled={stale}
+                    aria-pressed={dimension}
+                    className={pickClass(dimension, stale)}
                     onClick={() => onPick(column, 'dimension')}
                   >
                     {t('monitor.integrations.sqlDebugAsDimension')}
                   </button>
                   <button
                     type="button"
-                    className={value ? 'text-[#1677ff]' : 'text-[var(--color-text-3)]'}
+                    disabled={stale}
+                    aria-pressed={value}
+                    className={pickClass(value, stale)}
                     onClick={() => onPick(column, 'value')}
                   >
                     {t('monitor.integrations.sqlDebugAsValue')}

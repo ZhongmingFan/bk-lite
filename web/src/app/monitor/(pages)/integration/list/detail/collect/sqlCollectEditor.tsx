@@ -1015,8 +1015,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                       <Form.Item className="mb-0" name={[record.name, 'metric_type']}>
                                         <Select
                                           options={[
-                                            { value: 'gauge', label: t('monitor.integrations.sqlMetricTypeGauge') },
-                                            { value: 'counter', label: t('monitor.integrations.sqlMetricTypeCounter') }
+                                            { value: 'gauge', label: t('monitor.integrations.number') },
+                                            { value: 'counter', label: t('monitor.integrations.number') }
                                           ]}
                                         />
                                       </Form.Item>

@@ -842,7 +842,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         rules={[{ required: true, message: t('common.required') }]}
                       >
                         <Input.TextArea
-                          rows={14}
+                          rows={3}
                           className="font-mono"
                           style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' }}
                           placeholder="SELECT region, status, pending_count, amount FROM orders"

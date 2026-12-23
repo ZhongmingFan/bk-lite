@@ -804,7 +804,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       key={queryField.key}
                       className={`flex flex-col gap-4 ${queryIndex === Math.min(selectedIndex, queryFields.length - 1) ? '' : 'hidden'}`}
                     >
-                      <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-4">
+                      <div>
                         <SectionTitle title={t('monitor.integrations.sqlSectionQueryContent')} />
                       <div className="mb-3 flex items-start justify-between gap-3">
                         <Form.Item
@@ -847,7 +847,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
 
                       </div>
 
-                      <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-4">
+                      <div>
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
                       <div className="mb-2 text-[14px] font-medium">{t('monitor.integrations.sqlLabelColumns')}</div>
                       <Form.List name={[queryField.name, 'label_columns']}>

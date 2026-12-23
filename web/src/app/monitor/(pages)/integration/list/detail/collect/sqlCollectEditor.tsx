@@ -999,7 +999,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         </div>
                       }
                     >
-                          <div className="rounded-md bg-[var(--color-fill-1,#fafafa)] p-4">
+                          <div>
                             {instances.length > 0 ? (
                               <div className="mb-3 inline-flex rounded-md bg-[var(--color-fill-2,#f0f0f0)] p-1">
                                 <Button

@@ -659,14 +659,14 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
           <Form.List name="queries">
             {(queryFields, { add, remove }) => (
               <div className="flex flex-col gap-4">
-                {listSlot ? createPortal(<div className="mx-3 mb-2 mt-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-2">
+                {listSlot ? createPortal(<div className="mb-2 mt-3 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-2">
                   <div className="mb-2 flex items-center justify-between px-1">
                     <span className="text-[14px] font-semibold">{t('monitor.integrations.sqlQueryListTitle')}</span>
                     <span className="text-[12px] text-[var(--color-text-3)]">
                       {t('monitor.integrations.sqlQueryCount', '', { count: queryFields.length })}
                     </span>
                   </div>
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-0.5">
                     {queryFields.map((queryField, queryIndex) => {
                       const active = queryIndex === Math.min(selectedIndex, queryFields.length - 1);
                       const item = watchedQueries?.[queryIndex];
@@ -678,7 +678,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         <button
                           key={queryField.key}
                           type="button"
-                          className={`w-full rounded-md px-2 py-2 text-left ${active ? 'bg-[#e6f4ff]' : 'hover:bg-[var(--color-fill-1,#fafafa)]'}`}
+                          className={`w-full rounded-md px-2 py-1 text-left ${active ? 'bg-[#e6f4ff]' : 'hover:bg-[var(--color-fill-1,#fafafa)]'}`}
                           onClick={() => setSelectedIndex(queryIndex)}
                         >
                           <div className={`truncate text-[13px] ${active ? 'font-medium text-[#1677ff]' : 'text-[var(--color-text-1)]'}`}>
@@ -694,7 +694,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                   </div>
                   <button
                     type="button"
-                    className="mt-3 w-full rounded-md border border-dashed border-[var(--color-border)] py-2 text-[#1677ff]"
+                    className="mt-2 w-full rounded-md border border-dashed border-[var(--color-border)] py-2 text-[#1677ff]"
                     onClick={() => {
                       add(emptyQuery());
                       setSelectedIndex(queryFields.length);

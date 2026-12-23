@@ -1101,6 +1101,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                     <div className="mb-1 text-[13px]">{databaseFieldLabel}</div>
                                     <Input value={conn.database} onChange={(event) => patchConn({ database: event.target.value })} />
                                   </label>
+                                  <div />
                                   {conn.credentialId ? null : (
                                     <>
                                       <label className="block min-w-0">

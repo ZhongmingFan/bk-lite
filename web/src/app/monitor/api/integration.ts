@@ -389,6 +389,12 @@ const useIntegrationApi = () => {
       updateSqlCollectTemplate: async (pluginId: React.Key, data: Record<string, any>) => {
         return await put(`/monitor/api/monitor_plugin/${String(pluginId)}/collect_template/`, data);
       },
+      getSqlDebugTargets: async (pluginId: React.Key) => {
+        return await get(`/monitor/api/monitor_plugin/${String(pluginId)}/sql_debug_targets/`);
+      },
+      debugSqlQuery: async (pluginId: React.Key, data: Record<string, any>) => {
+        return await post(`/monitor/api/monitor_plugin/${String(pluginId)}/sql_debug/`, data);
+      },
       getInstanceListByPrimaryObject: async (
         params: {
           id?: React.Key;

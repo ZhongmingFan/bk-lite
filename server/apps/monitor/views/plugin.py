@@ -50,6 +50,36 @@ def _ui_template_with_binding(content, plugin, locale, localize_ui_template):
     return localized
 
 
+
+_SQL_ACCESS_LABELS = {
+    "ENV_SQL_EXPORTER_HOST": ("数据库主机", "Database host"),
+    "ENV_SQL_EXPORTER_PORT": ("数据库端口", "Database port"),
+    "ENV_LISTEN_PORT": ("采集端口", "Collector port"),
+}
+
+
+def _relabel_sql_access_fields(content, plugin):
+    """已保存的接入模板仍是旧字段名，读取时改成设计定稿的名称，说明文字不动。"""
+    if getattr(plugin, "template_type", "") != "sql" or not isinstance(content, dict):
+        return content
+    updated = dict(content)
+    for key in ("form_fields", "table_columns"):
+        fields = updated.get(key)
+        if not isinstance(fields, list):
+            continue
+        renamed = []
+        for field in fields:
+            if not isinstance(field, dict):
+                renamed.append(field)
+                continue
+            labels = _SQL_ACCESS_LABELS.get(field.get("name"))
+            if labels:
+                field = {**field, "label": labels[0], "label_en": labels[1]}
+            renamed.append(field)
+        updated[key] = renamed
+    return updated
+
+
 class MonitorPluginViewSet(viewsets.ModelViewSet):
     queryset = MonitorPlugin._default_manager.all()
     serializer_class = MonitorPluginSerializer
@@ -467,6 +497,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
                 enrich_ui_template_from_plugin_files(ui_template.content, plugin),
                 plugin,
             )
+            content = _relabel_sql_access_fields(content, plugin)
             return WebUtils.response_success(
                 {
                     "ui_template": _ui_template_with_binding(content, plugin, locale, localize_ui_template),
@@ -516,7 +547,9 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
             plugin,
         )
         if content:
-            ui_template["ui_template"] = _ui_template_with_binding(content, plugin, locale, localize_ui_template)
+            ui_template["ui_template"] = _ui_template_with_binding(
+                _relabel_sql_access_fields(content, plugin), plugin, locale, localize_ui_template
+            )
         else:
             ui_template["ui_template"] = content
         ui_template["support_collect_detect"] = resolve_support_collect_detect(plugin, fallback=bool(ui_template.get("support_collect_detect")))
@@ -610,6 +643,35 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
             target_name=plugin.name,
             detail={"id": plugin.id},
         )
+        return WebUtils.response_success(data)
+
+
+    @action(methods=["get"], detail=True, url_path="sql_debug_targets")
+    @HasPermission("integration_collect-View,integration_configure-Add")
+    def sql_debug_targets(self, request, pk=None):
+        from apps.monitor.services.custom_sql_debug import list_debug_targets
+
+        plugin = self.get_object()
+        if plugin.template_type != "sql":
+            return WebUtils.response_error(error_message="当前模板不是自定义 SQL 模板", status_code=400)
+        try:
+            data = list_debug_targets(plugin)
+        except BaseAppException as exc:
+            return WebUtils.response_error(error_message=str(exc), status_code=400)
+        return WebUtils.response_success(data)
+
+    @action(methods=["post"], detail=True, url_path="sql_debug")
+    @HasPermission("integration_collect-View,integration_configure-Add")
+    def sql_debug(self, request, pk=None):
+        from apps.monitor.services.custom_sql_debug import run_debug
+
+        plugin = self.get_object()
+        if plugin.template_type != "sql":
+            return WebUtils.response_error(error_message="当前模板不是自定义 SQL 模板", status_code=400)
+        try:
+            data = run_debug(plugin, request.data)
+        except BaseAppException as exc:
+            return WebUtils.response_error(error_message=str(exc), status_code=400)
         return WebUtils.response_success(data)
 
     @action(methods=["get", "put"], detail=True, url_path="collect_template")

@@ -181,11 +181,11 @@ def _ui_template(monitor_object, collect_type, db_type) -> dict:
     """接入页按 table_columns 生成实例行（含节点），form_fields 是整批共用的表单；编辑页只渲染 form_fields。"""
     db_label, db_label_en = ("服务名", "Service Name") if db_type == "oracle" else ("数据库", "Database")
     instance_fields = [
-        {"name": "ENV_SQL_EXPORTER_HOST", "label": "主机", "label_en": "Host", "type": "input", "required": True},
+        {"name": "ENV_SQL_EXPORTER_HOST", "label": "数据库主机", "label_en": "Database host", "type": "input", "required": True},
         {
             "name": "ENV_SQL_EXPORTER_PORT",
-            "label": "端口",
-            "label_en": "Port",
+            "label": "数据库端口",
+            "label_en": "Database port",
             "type": "inputNumber",
             "required": True,
             "widget_props": _NUMBER_PROPS,
@@ -193,8 +193,8 @@ def _ui_template(monitor_object, collect_type, db_type) -> dict:
         {"name": "ENV_SQL_EXPORTER_DB_NAME", "label": db_label, "label_en": db_label_en, "type": "input", "required": True},
         {
             "name": "ENV_LISTEN_PORT",
-            "label": "监听端口",
-            "label_en": "Listen Port",
+            "label": "采集端口",
+            "label_en": "Collector port",
             "type": "inputNumber",
             "required": True,
             "description": "SQL Exporter 在采集节点上的本地端口，与数据库端口不同，同一节点上的实例不能共用。",

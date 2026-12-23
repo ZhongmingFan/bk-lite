@@ -1139,6 +1139,7 @@
       "sqlDisplayName": "Display name",
       "sqlHelp": "Description",
       "sqlAddMetric": "Add Metric",
+      "sqlAddDimension": "Add Dimension",
       "sqlRemoveQuery": "Remove Query",
       "sqlAddQuery": "Add Query",
       "scriptTemplateHint": "Choose the object that already has instances. Multi-dimensional objects cannot add script collection yet.",

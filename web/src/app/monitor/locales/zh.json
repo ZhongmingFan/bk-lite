@@ -1139,6 +1139,7 @@
       "sqlDisplayName": "显示名称",
       "sqlHelp": "指标说明",
       "sqlAddMetric": "添加指标",
+      "sqlAddDimension": "添加维度",
       "sqlRemoveQuery": "删除这条查询",
       "sqlAddQuery": "添加查询",
       "scriptTemplateHint": "选择已有实例所在的对象。多维对象暂不支持添加脚本采集。",

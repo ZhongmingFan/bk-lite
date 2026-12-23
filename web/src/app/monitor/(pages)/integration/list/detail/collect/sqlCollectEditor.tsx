@@ -943,13 +943,33 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
 
                       <div className="rounded-md border border-[var(--color-border)] p-4">
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
-                      <Form.Item
-                        label={t('monitor.integrations.sqlLabelColumns')}
-                        name={[queryField.name, 'label_columns']}
-                        extra={t('monitor.integrations.sqlDimensionHint')}
-                      >
-                        <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="region, status" />
-                      </Form.Item>
+                      <div className="mb-2 text-[14px] font-medium">{t('monitor.integrations.sqlLabelColumns')}</div>
+                      <Form.List name={[queryField.name, 'label_columns']}>
+                        {(dimensionFields, dimensionOps) => (
+                          <div className="mb-4">
+                            {dimensionFields.length ? (
+                              <div className="mb-1 flex flex-col gap-2">
+                                {dimensionFields.map((dimensionField) => (
+                                  <div key={dimensionField.key} className="flex items-start gap-2">
+                                    <Form.Item className="mb-0 w-[280px] max-w-full" name={dimensionField.name}>
+                                      <Input placeholder={chinese ? '维度列名' : 'Dimension column'} />
+                                    </Form.Item>
+                                    <Button type="link" danger onClick={() => dimensionOps.remove(dimensionField.name)}>
+                                      {t('common.delete')}
+                                    </Button>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
+                            <Button type="link" className="px-0" icon={<PlusOutlined />} onClick={() => dimensionOps.add('')}>
+                              {t('monitor.integrations.sqlAddDimension')}
+                            </Button>
+                            <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
+                              {t('monitor.integrations.sqlDimensionHint')}
+                            </div>
+                          </div>
+                        )}
+                      </Form.List>
 
                       <div className="mb-2 text-[14px] font-medium">{chinese ? '指标' : 'Metrics'}</div>
                       <Form.List name={[queryField.name, 'metrics']}>

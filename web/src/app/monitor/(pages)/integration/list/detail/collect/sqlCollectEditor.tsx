@@ -810,7 +810,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                     >
                       <div>
                         <SectionTitle title={t('monitor.integrations.sqlSectionQueryContent')} />
-                      <div className="mb-3 flex items-start justify-between gap-3">
+                      <div className="mb-3">
                         <Form.Item
                           className="mb-0"
                           label={
@@ -826,17 +826,10 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         >
                           <Input className="w-[260px]" placeholder="pending_orders" />
                         </Form.Item>
-                        <div className="flex items-center gap-3 pt-[30px]">
-                          <Button type="primary" loading={!!state?.running} onClick={toggleDebug}>
-                            {state?.running
-                              ? t('monitor.integrations.trialRunSpinning')
-                              : state?.result
-                                ? t('monitor.integrations.reTrialRun')
-                                : t('monitor.integrations.trialRun')}
-                          </Button>
-                        </div>
                       </div>
+                      <div className="flex items-end gap-3">
                       <Form.Item
+                        className="mb-0 min-w-0 flex-1"
                         label={t('monitor.integrations.sqlQuery')}
                         name={[queryField.name, 'sql']}
                         rules={[{ required: true, message: t('common.required') }]}
@@ -848,6 +841,14 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           placeholder="SELECT region, status, pending_count, amount FROM orders"
                         />
                       </Form.Item>
+                        <Button type="primary" className="flex-none" loading={!!state?.running} onClick={toggleDebug}>
+                          {state?.running
+                            ? t('monitor.integrations.trialRunSpinning')
+                            : state?.result
+                              ? t('monitor.integrations.reTrialRun')
+                              : t('monitor.integrations.trialRun')}
+                        </Button>
+                      </div>
 
                       </div>
 
@@ -1239,7 +1240,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
               </div>
             )}
           </Form.List>
-          <div className="mt-4">
+          <div className="mt-4 flex justify-end">
             <Button type="primary" loading={saving} onClick={handleSave}>
               {t('common.save')}
             </Button>

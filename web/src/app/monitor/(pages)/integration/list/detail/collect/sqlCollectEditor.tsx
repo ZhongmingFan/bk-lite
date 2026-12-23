@@ -856,6 +856,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                               <div className="mb-3">
                                 <div className="mb-1 text-[13px]">{t('monitor.integrations.credentialPick', '凭据')}</div>
                                 <CredentialPicker
+                                  category="database"
                                   types={['sql']}
                                   value={state.credentialId || MANUAL_CREDENTIAL_VALUE}
                                   manualOption={{

@@ -332,7 +332,6 @@ const metricsAreEmpty = (metrics: any) =>
 
 const SectionTitle = ({ title, hint }: { title: string; hint?: string }) => (
   <div className="mb-3 flex flex-wrap items-center gap-2">
-    <span className="inline-block h-[14px] w-[3px] rounded-sm bg-[#1677ff]" />
     <span className="text-[15px] font-semibold text-[var(--color-text-1)]">{title}</span>
     {hint ? <span className="text-[12px] text-[var(--color-text-3)]">{hint}</span> : null}
   </div>
@@ -814,7 +813,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       key={queryField.key}
                       className={`flex flex-col gap-4 ${queryIndex === Math.min(selectedIndex, queryFields.length - 1) ? '' : 'hidden'}`}
                     >
-                      <div>
+                      <div className="rounded-md border border-[var(--color-border)] p-3">
                         <SectionTitle title={t('monitor.integrations.sqlSectionQueryContent')} />
                       <div className="mb-3">
                         <Form.Item
@@ -873,7 +872,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         />
                       ) : null}
 
-                      <div>
+                      <div className="rounded-md border border-[var(--color-border)] p-3">
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
 
                       <Form.List name={[queryField.name, 'metrics']}>

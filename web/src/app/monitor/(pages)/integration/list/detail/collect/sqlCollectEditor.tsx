@@ -8,6 +8,8 @@ import { useCommon } from '@/app/monitor/context/common';
 import { findCascaderPath } from '@/app/monitor/utils/common';
 import { useTranslation } from '@/utils/i18n';
 
+export const SQL_EDIT_QUERY_STORAGE_PREFIX = 'custom-sql-edit-query:';
+
 interface SqlCollectEditorProps {
   pluginId: string;
 }
@@ -300,6 +302,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const [saving, setSaving] = useState(false);
   const [dbType, setDbType] = useState('');
   const [saveAttempted, setSaveAttempted] = useState(false);
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [instances, setInstances] = useState<DebugInstance[]>([]);
   const [nodes, setNodes] = useState<DebugNode[]>([]);
   const [debugState, setDebugState] = useState<Record<string, QueryDebugState>>({});
@@ -325,6 +328,19 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         setDbType(data?.db_type || '');
         const queries = toForm(data?.queries, unitList);
         form.setFieldsValue({ queries: queries.length ? queries : [emptyQuery()] });
+        let target = 0;
+        try {
+          const storageKey = `${SQL_EDIT_QUERY_STORAGE_PREFIX}${pluginId}`;
+          const wanted = sessionStorage.getItem(storageKey);
+          if (wanted) {
+            sessionStorage.removeItem(storageKey);
+            const index = queries.findIndex((query: any) => query.query_id === wanted);
+            if (index >= 0) target = index;
+          }
+        } catch {
+          target = 0;
+        }
+        setSelectedIndex(target);
       } catch (error: any) {
         message.error(error?.message || t('common.operationFailed'));
       } finally {
@@ -389,6 +405,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       form.setFieldsValue({ queries: toForm(data?.queries) });
       message.success(t('monitor.integrations.collectSaveSuccess'));
     } catch (error: any) {
+      const failedIndex = error?.errorFields?.[0]?.name?.[1];
+      if (typeof failedIndex === 'number') setSelectedIndex(failedIndex);
       message.error(error?.message || t('common.operationFailed'));
     } finally {
       setSaving(false);
@@ -568,12 +586,68 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         <Form form={form} layout="vertical" initialValues={{ queries: [emptyQuery()] }}>
           <Form.List name="queries">
             {(queryFields, { add, remove }) => (
-              <div className="flex flex-col gap-4">
+              <div className="flex items-start gap-4">
+                <div className="w-[220px] shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-3">
+                  <div className="mb-2 flex items-center justify-between px-1">
+                    <span className="text-[14px] font-semibold">{t('monitor.integrations.sqlQueryListTitle')}</span>
+                    <span className="text-[12px] text-[var(--color-text-3)]">
+                      {t('monitor.integrations.sqlQueryCount', '', { count: queryFields.length })}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {queryFields.map((queryField, queryIndex) => {
+                      const active = queryIndex === Math.min(selectedIndex, queryFields.length - 1);
+                      const item = watchedQueries?.[queryIndex];
+                      const name = String(item?.query_id || '').trim();
+                      const metricCount = Array.isArray(item?.metrics)
+                        ? item.metrics.filter((metric: any) => String(metric?.value_column || metric?.metric_id || '').trim()).length
+                        : 0;
+                      return (
+                        <button
+                          key={queryField.key}
+                          type="button"
+                          className={`w-full rounded-md px-2 py-2 text-left ${active ? 'bg-[#e6f4ff]' : 'hover:bg-[var(--color-fill-1,#fafafa)]'}`}
+                          onClick={() => setSelectedIndex(queryIndex)}
+                        >
+                          <div className={`truncate text-[13px] ${active ? 'font-medium text-[#1677ff]' : 'text-[var(--color-text-1)]'}`}>
+                            {name || t('monitor.integrations.sqlUnnamedQuery')}
+                          </div>
+                          <div className="text-[12px] text-[var(--color-text-3)]">
+                            {active ? `${t('monitor.integrations.sqlCurrentQuery')} · ` : ''}
+                            {t('monitor.integrations.sqlMetricCount', '', { count: metricCount })}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    className="mt-3 w-full rounded-md border border-dashed border-[var(--color-border)] py-2 text-[#1677ff]"
+                    onClick={() => {
+                      add(emptyQuery());
+                      setSelectedIndex(queryFields.length);
+                    }}
+                  >
+                    + {t('monitor.integrations.sqlAddQuery')}
+                  </button>
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-4">
                 {queryFields.map((queryField, queryIndex) => {
                   const key = String(queryField.key);
                   const state = debugState[key];
                   return (
-                    <div key={queryField.key} className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-4">
+                    <div
+                      key={queryField.key}
+                      className={`rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] p-4 ${queryIndex === Math.min(selectedIndex, queryFields.length - 1) ? '' : 'hidden'}`}
+                    >
+                      <div className="mb-3 flex items-baseline gap-3">
+                        <span className="text-[16px] font-semibold text-[var(--color-text-1)]">
+                          {String(watchedQueries?.[queryIndex]?.query_id || '').trim() || t('monitor.integrations.sqlUnnamedQuery')}
+                        </span>
+                        <span className="text-[12px] text-[var(--color-text-3)]">
+                          {t('monitor.integrations.sqlQueryPosition', '', { index: queryIndex + 1, count: queryFields.length })}
+                        </span>
+                      </div>
                       <div className="mb-4 rounded-md border border-[var(--color-border)] p-4">
                         <SectionTitle title={t('monitor.integrations.sqlSectionQueryContent')} />
                       <div className="mb-3 flex items-start justify-between gap-3">
@@ -600,7 +674,16 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                 ? t('monitor.integrations.reTrialRun')
                                 : t('monitor.integrations.trialRun')}
                           </Button>
-                          <Button type="link" danger onClick={() => remove(queryField.name)}>
+                          <Button
+                            type="link"
+                            danger
+                            onClick={() => {
+                              remove(queryField.name);
+                              // 选中相邻一条：优先后面一条，删的是最后一条时选前一条。
+                              const remaining = queryFields.length - 1;
+                              setSelectedIndex(remaining <= 0 ? 0 : Math.min(queryIndex, remaining - 1));
+                            }}
+                          >
                             {t('monitor.integrations.sqlRemoveQuery')}
                           </Button>
                         </div>
@@ -850,13 +933,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                     </div>
                   );
                 })}
-                <button
-                  type="button"
-                  className="w-full rounded-md border border-dashed border-[var(--color-border)] py-3 text-[#1677ff]"
-                  onClick={() => add(emptyQuery())}
-                >
-                  + {t('monitor.integrations.sqlAddQuery')}
-                </button>
+                </div>
               </div>
             )}
           </Form.List>

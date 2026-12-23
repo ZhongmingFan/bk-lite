@@ -43,6 +43,7 @@ import {
 import { isCustomPluginTemplate } from '@/app/monitor/utils/pluginSourceBadge';
 import ObjectIcon from '@/app/monitor/components/objectIcon';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { SQL_EDIT_QUERY_STORAGE_PREFIX } from '../collect/sqlCollectEditor';
 import Permission from '@/components/permission';
 import {
   needsTagsEntry,
@@ -168,6 +169,7 @@ const Configure = () => {
     deleteMonitorMetrics,
     deleteMetricsGroup,
     getCustomTemplate,
+    getSqlCollectTemplate,
     batchUpdateMonitorMetrics,
     exportMonitorMetrics
   } = useIntegrationApi();
@@ -209,6 +211,7 @@ const Configure = () => {
   const metricCatalogAbortRef = useRef<AbortController | null>(null);
   const scriptMetricDraftConsumedRef = useRef(false);
   const [catalogReady, setCatalogReady] = useState(false);
+  const [sqlMetricQueries, setSqlMetricQueries] = useState<Record<string, string>>({});
   const [batchEditing, setBatchEditing] = useState(false);
   const [batchSaving, setBatchSaving] = useState(false);
   const [inlineDrafts, setInlineDrafts] = useState<
@@ -292,6 +295,24 @@ const Configure = () => {
   };
 
   useEffect(() => {
+    if (templateType !== 'sql' || !pluginID) return;
+    getSqlCollectTemplate(pluginID)
+      .then((data: any) => {
+        // 已保存模板里的对应关系：落库指标标识是「指标名称_类型」。
+        const mapping: Record<string, string> = {};
+        (data?.queries || []).forEach((query: any) => {
+          (query?.metrics || []).forEach((metric: any) => {
+            const metricId = String(metric?.metric_id || '').trim();
+            const metricType = String(metric?.metric_type || 'gauge').trim();
+            if (metricId && query?.query_id) mapping[`${metricId}_${metricType}`] = String(query.query_id);
+          });
+        });
+        setSqlMetricQueries(mapping);
+      })
+      .catch(() => setSqlMetricQueries({}));
+  }, [templateType, pluginID]);
+
+  useEffect(() => {
     if (isLoading) return;
     getObjects();
   }, [isLoading, enableIfmib]);
@@ -343,6 +364,18 @@ const Configure = () => {
       setLoading(false);
       setCatalogReady(true);
     }
+  };
+
+  const openSqlQuery = (metricName: string) => {
+    const queryId = sqlMetricQueries[metricName];
+    if (!queryId) return;
+    try {
+      sessionStorage.setItem(`${SQL_EDIT_QUERY_STORAGE_PREFIX}${pluginID}`, queryId);
+    } catch {
+      // 忽略存储失败，采集页会默认选中第一条。
+    }
+    const params = new URLSearchParams(searchParams.toString());
+    router.push(`/monitor/integration/list/detail/collect?${params.toString()}`);
   };
 
   const handleDeleteConfirm = async (row: MetricItem) => {
@@ -1502,6 +1535,13 @@ const Configure = () => {
                 {t('common.edit')}
               </Button>
             </Permission>
+            {templateType === 'sql' && sqlMetricQueries[String(record.name || '')] ? (
+              <Permission requiredPermissions={['Edit Metric']} className="mr-[10px]">
+                <Button type="link" onClick={() => openSqlQuery(String(record.name || ''))}>
+                  {t('monitor.integrations.sqlEditQuery')}
+                </Button>
+              </Permission>
+            ) : null}
             <Permission requiredPermissions={['Delete Metric']}>
               <Popconfirm
                 title={t('common.deleteTitle')}

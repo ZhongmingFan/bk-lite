@@ -24,6 +24,8 @@ interface RememberedDebugConnection {
   nodeId: string;
   credentialId: string;
   mode: 'instance' | 'temp';
+  instanceId?: string;
+  saved?: boolean;
 }
 
 const readRememberedConnection = (pluginId: string): Partial<RememberedDebugConnection> => {
@@ -46,7 +48,9 @@ const writeRememberedConnection = (pluginId: string, state: QueryDebugState) => 
       username: state.username || '',
       nodeId: state.nodeId || '',
       credentialId: state.credentialId || '',
-      mode: state.mode
+      mode: state.mode,
+      instanceId: state.instanceId || '',
+      saved: true
     };
     localStorage.setItem(SQL_DEBUG_CONNECTION_PREFIX + pluginId, JSON.stringify(data));
   } catch {
@@ -421,6 +425,10 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const [debugTargetsLoaded, setDebugTargetsLoaded] = useState(false);
   // 调试弹窗是否打开：按插件记在 localStorage，刷新或新增查询后保持。
   const [debugModalOpen, setDebugModalOpen] = useState(false);
+  // 调试配置是否已确认保存；只有保存过的配置，「调试」才直接执行。
+  const [debugConfigSaved, setDebugConfigSaved] = useState(false);
+  // 打开调试配置前的连接，取消时还原，避免未确认的修改生效。
+  const debugConnSnapshot = React.useRef<QueryDebugState | null>(null);
 
   useEffect(() => {
     let open = false;
@@ -430,12 +438,13 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       open = false;
     }
     setDebugModalOpen(open);
+    setDebugConfigSaved(readRememberedConnection(pluginId).saved === true);
   }, [pluginId]);
 
   const setDebugModal = (open: boolean) => {
     setDebugModalOpen(open);
     if (open) {
-      setDebugConn((current) => (current ? { ...current, username: '', password: '' } : current));
+      debugConnSnapshot.current = debugConn;
     }
     try {
       localStorage.setItem(SQL_DEBUG_MODAL_PREFIX + pluginId, open ? '1' : '0');
@@ -594,7 +603,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     return {
     panelOpen: false,
     mode: hasInstances ? (remembered.mode === 'temp' ? 'temp' : 'instance') : 'temp',
-    instanceId: instances[0]?.id,
+    instanceId:
+      remembered.instanceId && instances.some((item) => item.id === remembered.instanceId) ? remembered.instanceId : instances[0]?.id,
     nodeId: remembered.nodeId || (hasInstances ? instances[0]?.node_id : nodes[0]?.id),
     host: remembered.host || '',
     port: remembered.port || defaultPort,
@@ -607,8 +617,57 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     };
   };
 
-  const toggleDebug = () => {
-    setDebugModal(!debugModalOpen);
+  const openDebugConfig = () => {
+    setDebugModal(true);
+  };
+
+  const cancelDebugConfig = () => {
+    if (debugConnSnapshot.current) setDebugConn(debugConnSnapshot.current);
+    debugConnSnapshot.current = null;
+    setDebugModal(false);
+  };
+
+  // 当前调试配置是否可用于执行调试（与 startDebug 的校验一致）。
+  const debugConfigReady = () => {
+    if (!debugConn) return false;
+    const state = debugConn;
+    const mode = instances.length === 0 ? 'temp' : state.mode;
+    if (mode === 'instance') {
+      if (!state.instanceId || !instances.find((item) => item.id === state.instanceId)) return false;
+      return !!(state.nodeId || instances.find((item) => item.id === state.instanceId)?.node_id);
+    }
+    return !!(state.host.trim() && (state.credentialId || state.username.trim()) && state.nodeId);
+  };
+
+  // 「调试配置」确认：只校验并保存配置，不执行调试。
+  const saveDebugConfig = () => {
+    const state = debugConn || blankDebug(instances.length > 0);
+    const mode = instances.length === 0 ? 'temp' : state.mode;
+    if (mode === 'instance' && !state.instanceId) {
+      message.error(t('monitor.integrations.sqlDebugInstanceLabel'));
+      return;
+    }
+    if (mode === 'temp' && (!state.host.trim() || (!state.credentialId && !state.username.trim()) || !state.nodeId)) {
+      message.error(t('common.required'));
+      return;
+    }
+    if (mode === 'instance' && !state.nodeId && !instances.find((item) => item.id === state.instanceId)?.node_id) {
+      message.error(t('monitor.integrations.sqlDebugNode'));
+      return;
+    }
+    writeRememberedConnection(pluginId, state);
+    setDebugConfigSaved(true);
+    debugConnSnapshot.current = null;
+    setDebugModal(false);
+  };
+
+  // 「调试」：已保存且可用的配置直接执行；否则先打开调试配置。
+  const runDebug = (key: string, queryIndex: number) => {
+    if (!debugConfigSaved || !debugConfigReady()) {
+      openDebugConfig();
+      return;
+    }
+    startDebug(key, queryIndex);
   };
 
   const startDebug = async (key: string, queryIndex: number) => {
@@ -883,13 +942,14 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       <DebugResultBlock
                           result={state?.result}
                           action={
-                            <Button type="primary" className="flex-none" loading={!!state?.running} onClick={toggleDebug}>
-                              {state?.running
-                                ? t('monitor.integrations.trialRunSpinning')
-                                : state?.result
-                                  ? t('monitor.integrations.reTrialRun')
-                                  : t('monitor.integrations.trialRun')}
-                            </Button>
+                            <div className="flex flex-none items-center gap-2">
+                              <Button className="flex-none" onClick={openDebugConfig}>
+                                {chinese ? '调试配置' : 'Debug settings'}
+                              </Button>
+                              <Button type="primary" className="flex-none" loading={!!state?.running} onClick={() => runDebug(key, queryIndex)}>
+                                {state?.running ? t('monitor.integrations.trialRunSpinning') : t('monitor.integrations.trialRun')}
+                              </Button>
+                            </div>
                           }
                           stale={stale(key, querySql(queryIndex))}
                           t={t}
@@ -1134,8 +1194,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                   const currentIndex = Math.min(selectedIndex, queryFields.length - 1);
                   const currentField = queryFields[currentIndex];
                   if (!currentField) return null;
-                  const key = String(currentField.key);
-                  const state = debugState[key];
                   const conn = debugConn || blankDebug(instances.length > 0);
                   return (
                     <Modal
@@ -1145,7 +1203,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       styles={{ body: { overflowX: 'hidden', maxWidth: '100%' } }}
                       footer={null}
                       maskClosable={false}
-                      onCancel={() => setDebugModal(false)}
+                      onCancel={cancelDebugConfig}
                       title={
                         <div className="flex flex-wrap items-baseline gap-2">
                           <span>{t('monitor.integrations.sqlSectionDebug')}</span>
@@ -1289,11 +1347,11 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                               </div>
                             )}
                             <div className="mt-4 flex justify-end gap-2">
-                              <Button onClick={() => setDebugModal(false)}>
+                              <Button onClick={cancelDebugConfig}>
                                 {t('monitor.integrations.sqlDebugCancel')}
                               </Button>
-                              <Button type="primary" loading={!!state?.running} onClick={() => startDebug(key, currentIndex)}>
-                                {state?.running ? t('monitor.integrations.trialRunSpinning') : t('monitor.integrations.sqlDebugStart')}
+                              <Button type="primary" onClick={saveDebugConfig}>
+                                {t('common.confirm')}
                               </Button>
                             </div>
                           </div>

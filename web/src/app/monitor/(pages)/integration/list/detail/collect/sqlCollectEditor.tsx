@@ -645,29 +645,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const querySql = (queryIndex: number) =>
     String(watchedQueries?.[queryIndex]?.sql ?? form.getFieldValue(['queries', queryIndex, 'sql']) ?? '');
 
-  const applyColumn = (queryIndex: number, key: string, column: string, as: 'dimension' | 'value') => {
-    const sql = form.getFieldValue(['queries', queryIndex, 'sql']);
-    if (stale(key, sql)) return;
-    if (as === 'dimension') {
-      const current = splitColumns(form.getFieldValue(['queries', queryIndex, 'label_columns']));
-      if (!current.includes(column)) {
-        form.setFieldValue(['queries', queryIndex, 'label_columns'], [...current, column]);
-      }
-      return;
-    }
-    const metrics = [...(form.getFieldValue(['queries', queryIndex, 'metrics']) || [])];
-    if (metrics.some((metric: any) => metric?.value_column === column)) return;
-    const blankIndex = metrics.findIndex((metric: any) => !metric?.value_column && !metric?.metric_id);
-    const next = {
-      ...emptyMetric(),
-      value_column: column,
-      metric_id: column
-    };
-    if (blankIndex >= 0) metrics[blankIndex] = { ...metrics[blankIndex], ...next };
-    else metrics.push(next);
-    form.setFieldValue(['queries', queryIndex, 'metrics'], metrics);
-  };
-
   const errorTitle = (errorType?: string) => {
     if (errorType === 'connect') return t('monitor.integrations.sqlDebugErrConnect');
     if (errorType === 'missing_columns') return t('monitor.integrations.sqlDebugErrMissing');
@@ -861,11 +838,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                             </Button>
                           }
                           stale={stale(key, querySql(queryIndex))}
-                          labels={splitColumns(form.getFieldValue(['queries', queryField.name, 'label_columns']))}
-                          values={(form.getFieldValue(['queries', queryField.name, 'metrics']) || [])
-                            .map((metric: any) => metric?.value_column)
-                            .filter(Boolean)}
-                          onPick={(column, as) => applyColumn(queryField.name, key, column, as)}
                           t={t}
                           errorTitle={errorTitle}
                         />
@@ -1261,29 +1233,16 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   );
 };
 
-const pickClass = (active: boolean, stale: boolean) =>
-  stale
-    ? 'cursor-not-allowed rounded border border-[var(--color-border)] px-1.5 text-[var(--color-text-4,#bfbfbf)]'
-    : active
-      ? 'cursor-pointer rounded border border-[#1677ff] bg-[#1677ff] px-1.5 text-white'
-      : 'cursor-pointer rounded border border-[#1677ff] bg-white px-1.5 text-[#1677ff] hover:bg-[#e6f4ff]';
-
 const DebugResultBlock = ({
   result,
   action,
   stale,
-  labels,
-  values,
-  onPick,
   t,
   errorTitle
 }: {
   result?: DebugResult | null;
   action?: React.ReactNode;
   stale: boolean;
-  labels: string[];
-  values: string[];
-  onPick: (column: string, as: 'dimension' | 'value') => void;
   t: (key: string, fallback?: string) => string;
   errorTitle: (errorType?: string) => string;
 }) => {
@@ -1291,7 +1250,7 @@ const DebugResultBlock = ({
   const rows = result?.rows || [];
   const duration = result?.duration_ms == null ? '' : `${Math.round(Number(result.duration_ms))} ms`;
   return (
-    <div className="mt-3 max-w-full rounded-md bg-[var(--color-fill-1,#fafafa)] p-3">
+    <div className="mt-3 max-w-full rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
       <div className="flex items-center justify-between gap-3">
         <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
         {action}
@@ -1324,40 +1283,9 @@ const DebugResultBlock = ({
         <div>
           {result.empty || (result.row_count ?? rows.length) === 0 ? (
             <div className="mb-2 text-[13px] text-[#ad6800]">{t('monitor.integrations.sqlDebugEmpty')}</div>
-          ) : (
-            <div className="mb-2 text-[12px] text-[var(--color-text-3)]">{t('monitor.integrations.sqlDebugPickHint')}</div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {columns.map((column) => {
-              const dimension = labels.includes(column);
-              const value = values.includes(column);
-              return (
-                <span key={column} className="inline-flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-[12px]">
-                  <span>{column}</span>
-                  <button
-                    type="button"
-                    disabled={stale}
-                    aria-pressed={dimension}
-                    className={pickClass(dimension, stale)}
-                    onClick={() => onPick(column, 'dimension')}
-                  >
-                    {t('monitor.integrations.sqlDebugAsDimension')}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={stale}
-                    aria-pressed={value}
-                    className={pickClass(value, stale)}
-                    onClick={() => onPick(column, 'value')}
-                  >
-                    {t('monitor.integrations.sqlDebugAsValue')}
-                  </button>
-                </span>
-              );
-            })}
-          </div>
+          ) : null}
           {columns.length ? (
-            <div className="mt-4 max-w-full overflow-x-auto">
+            <div className="max-w-full overflow-hidden rounded-md border border-[var(--color-border-1)]">
             <Table
               size="small"
               pagination={false}

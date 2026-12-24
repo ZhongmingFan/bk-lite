@@ -318,6 +318,44 @@ const inferDimensionAndValueColumns = (sql: string, columns: string[], rows: any
   };
 };
 
+// 调试成功后：已配置的维度列/数值列不在本次结果列中时，去掉失效列并按本次结果补回；仍在结果里的配置保留
+const reconcileConfiguredColumns = (
+  columns: string[],
+  inferred: { dimensions: string[]; values: string[] },
+  currentLabels: string[],
+  currentMetrics: any
+) => {
+  const present = new Set(columns);
+  const next: { label_columns?: string[]; metrics?: any[] } = {};
+  const inferredMetrics = () =>
+    inferred.values.map((column) => ({ ...emptyMetric(), value_column: column, metric_id: column }));
+
+  if (!currentLabels.length) {
+    if (inferred.dimensions.length) next.label_columns = inferred.dimensions;
+  } else if (currentLabels.some((column) => !present.has(column))) {
+    const kept = currentLabels.filter((column) => present.has(column));
+    next.label_columns = kept.length ? kept : inferred.dimensions;
+  }
+
+  if (metricsAreEmpty(currentMetrics)) {
+    if (inferred.values.length) next.metrics = inferredMetrics();
+  } else {
+    const rows: any[] = Array.isArray(currentMetrics) ? currentMetrics : [];
+    const columnOf = (metric: any) => String(metric?.value_column || '').trim();
+    const isMissing = (metric: any) => !!columnOf(metric) && !present.has(columnOf(metric));
+    if (rows.some(isMissing)) {
+      const kept = rows.filter((metric) => !isMissing(metric));
+      if (kept.some((metric) => columnOf(metric))) {
+        next.metrics = kept;
+      } else {
+        const replacement = inferredMetrics();
+        next.metrics = replacement.length ? replacement : [{ ...emptyMetric() }];
+      }
+    }
+  }
+  return next;
+};
+
 const metricsAreEmpty = (metrics: any) =>
   !Array.isArray(metrics) ||
   metrics.length === 0 ||
@@ -579,8 +617,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         mode,
         query_id: query.query_id || 'debug',
         sql,
-        label_columns: splitColumns(query.label_columns),
-        value_columns: (query.metrics || []).map((metric: any) => metric?.value_column).filter(Boolean),
+        // 调试只执行当前 SQL，不把已配置的维度列/指标列作为必须返回的列
+        label_columns: [],
+        value_columns: [],
         node_id: state.nodeId || ''
       };
       if (mode === 'instance') {
@@ -625,15 +664,13 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     if (!columns.length) return;
     const inferred = inferDimensionAndValueColumns(sql, columns, result.rows || []);
     const currentLabels = splitColumns(form.getFieldValue(['queries', queryIndex, 'label_columns']));
-    if (!currentLabels.length && inferred.dimensions.length) {
-      form.setFieldValue(['queries', queryIndex, 'label_columns'], inferred.dimensions);
-    }
     const currentMetrics = form.getFieldValue(['queries', queryIndex, 'metrics']);
-    if (metricsAreEmpty(currentMetrics) && inferred.values.length) {
-      form.setFieldValue(
-        ['queries', queryIndex, 'metrics'],
-        inferred.values.map((column) => ({ ...emptyMetric(), value_column: column, metric_id: column }))
-      );
+    const next = reconcileConfiguredColumns(columns, inferred, currentLabels, currentMetrics);
+    if (next.label_columns) {
+      form.setFieldValue(['queries', queryIndex, 'label_columns'], next.label_columns);
+    }
+    if (next.metrics) {
+      form.setFieldValue(['queries', queryIndex, 'metrics'], next.metrics);
     }
   };
 

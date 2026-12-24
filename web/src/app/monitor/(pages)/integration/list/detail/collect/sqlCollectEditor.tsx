@@ -28,6 +28,7 @@ interface RememberedDebugConnection {
   port: string;
   database: string;
   username: string;
+  timeout: string;
   nodeId: string;
   credentialId: string;
   mode: 'instance' | 'temp';
@@ -53,6 +54,7 @@ const writeRememberedConnection = (pluginId: string, state: QueryDebugState) => 
       port: state.port || '',
       database: state.database || '',
       username: state.username || '',
+      timeout: state.timeout || '10',
       nodeId: state.nodeId || '',
       credentialId: state.credentialId || '',
       mode: state.mode,
@@ -75,6 +77,7 @@ interface DebugInstance {
   host: string;
   port: string;
   database: string;
+  timeout?: string;
   node_id: string;
   node_name: string;
 }
@@ -104,6 +107,7 @@ interface QueryDebugState {
   host: string;
   port: string;
   database: string;
+  timeout: string;
   username: string;
   password: string;
   credentialId?: string;
@@ -112,6 +116,10 @@ interface QueryDebugState {
   requestError?: string;
   sqlAtDebug?: string;
 }
+
+const DEFAULT_DEBUG_TIMEOUT = '10';
+
+const timeoutReady = (value?: string) => /^[1-9]\d*$/.test(String(value || '').trim());
 
 const DB_LABELS: Record<string, string> = {
   mysql: 'MySQL',
@@ -417,6 +425,13 @@ const SectionTitle = ({ title, hint }: { title: string; hint?: string }) => (
   </div>
 );
 
+const FieldLabel = ({ text, required }: { text: string; required?: boolean }) => (
+  <div className="mb-1 text-[13px]">
+    {required ? <span className="mr-1 text-[var(--color-fail)]">*</span> : null}
+    {text}
+  </div>
+);
+
 const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const { t, locale } = useTranslation();
   const router = useScreenAwareRouter();
@@ -686,6 +701,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     host: remembered.host || '',
     port: remembered.port || defaultPort,
     database: remembered.database || '',
+    timeout: timeoutReady(remembered.timeout) ? String(remembered.timeout).trim() : DEFAULT_DEBUG_TIMEOUT,
     username: '',
     password: '',
     credentialId: remembered.credentialId || '',
@@ -713,7 +729,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       if (!state.instanceId || !instances.find((item) => item.id === state.instanceId)) return false;
       return !!(state.nodeId || instances.find((item) => item.id === state.instanceId)?.node_id);
     }
-    return !!(state.host.trim() && (state.credentialId || state.username.trim()) && state.nodeId);
+    return !!(state.host.trim() && state.port.trim() && (state.credentialId || state.username.trim()) && state.nodeId);
   };
 
   // 「调试配置」确认：只校验并保存配置，不执行调试。
@@ -724,7 +740,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       message.error(t('monitor.integrations.sqlDebugInstanceLabel'));
       return;
     }
-    if (mode === 'temp' && (!state.host.trim() || (!state.credentialId && !state.username.trim()) || !state.nodeId)) {
+    if (mode === 'temp' && (!state.host.trim() || !state.port.trim() || (!state.credentialId && !state.username.trim()) || !state.nodeId)) {
       message.error(t('common.required'));
       return;
     }
@@ -744,6 +760,10 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       openDebugConfig();
       return;
     }
+    if (!timeoutReady((debugConn || blankDebug(instances.length > 0)).timeout)) {
+      message.error(t('monitor.integrations.sqlDebugTimeoutInvalid'));
+      return;
+    }
     startDebug(key, queryIndex);
   };
 
@@ -760,8 +780,12 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       message.error(t('monitor.integrations.sqlDebugInstanceLabel'));
       return;
     }
-    if (mode === 'temp' && (!state.host.trim() || (!state.credentialId && !state.username.trim()) || !state.nodeId)) {
+    if (mode === 'temp' && (!state.host.trim() || !state.port.trim() || (!state.credentialId && !state.username.trim()) || !state.nodeId)) {
       message.error(t('common.required'));
+      return;
+    }
+    if (!timeoutReady(state.timeout)) {
+      message.error(t('monitor.integrations.sqlDebugTimeoutInvalid'));
       return;
     }
     if (mode === 'instance' && !state.nodeId && !instances.find((item) => item.id === state.instanceId)?.node_id) {
@@ -777,7 +801,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         // 调试只执行当前 SQL，不把已配置的维度列/指标列作为必须返回的列
         label_columns: [],
         value_columns: [],
-        node_id: state.nodeId || ''
+        node_id: state.nodeId || '',
+        timeout: state.timeout.trim()
       };
       if (mode === 'instance') {
         payload.instance_id = state.instanceId;
@@ -992,6 +1017,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       className={`flex flex-col gap-4 ${queryIndex === Math.min(selectedIndex, queryFields.length - 1) ? '' : 'hidden'}`}
                     >
                       <div className="rounded-md border border-[var(--color-border)] p-3">
+                      {/* 方案 B：查询内容在左，右侧一列只放「调试」和竖排控件，左右之间有竖分隔线。 */}
+                      <div className="flex items-stretch gap-6">
+                      <div className="flex min-w-0 flex-1 flex-col">
                         <SectionTitle title={t('monitor.integrations.sqlSectionQueryContent')} />
                       <div className="mb-3">
                         <Form.Item
@@ -1012,7 +1040,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         </Form.Item>
                       </div>
                       <div className="mb-1 text-[14px]">{t('monitor.integrations.sqlQuery')}</div>
-                      <div>
+                      <div className="flex min-h-0 flex-1 flex-col [&>.ant-form-item]:flex-1 [&_.ant-form-item-control-input-content]:h-full [&_.ant-form-item-control-input-content]:min-h-0 [&_.ant-form-item-control-input]:h-full [&_.ant-form-item-control-input]:min-h-0 [&_.ant-form-item-control]:h-full [&_.ant-form-item-row]:h-full [&>.ant-form-item_.ant-form-item-row]:flex-col">
                       <Form.Item
                         className="mb-0 min-w-0 w-full"
                         style={{ marginBottom: 0 }}
@@ -1021,29 +1049,37 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       >
                         <Input.TextArea
                           rows={8}
+                          wrap="off"
                           className="font-mono"
-                          style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' }}
+                          style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace', height: '100%', minHeight: 200, whiteSpace: 'pre', overflowX: 'auto' }}
                           placeholder="SELECT region, status, pending_count, amount FROM orders"
                         />
                       </Form.Item>
                       </div>
 
-                      {/* 「调试」分区：浅灰工具条从左往右为执行节点、调试配置、调试；调试结果标题在结果方框外面。 */}
+                      </div>
+                      <div className="w-px flex-none self-stretch bg-[#eef0f4]" />
+                      {/* 「调试」分区：右侧一列从上到下为执行节点、查询超时、「数据库连接」和「调试」同一行；调试结果在下方通栏。 */}
                       {(() => {
                         const conn = debugConn || blankDebug(instances.length > 0);
                         const instanceMode = instances.length > 0 && conn.mode === 'instance';
                         return (
-                          <>
-                          <div className="mt-[14px] [&>div]:mb-0">
+                          <div className="w-[300px] flex-none">
+                          <div className="[&>div]:mb-0">
                             <SectionTitle title={t('monitor.integrations.sqlSectionDebug')} />
                           </div>
-                          <div className="mt-2 flex flex-wrap items-center justify-start gap-3 rounded-md border border-[#eef0f4] bg-[#f7f8fa] px-3 py-2">
-                            <div className="flex min-w-0 flex-col gap-1">
-                              <div className="flex items-center gap-2">
-                                <span className="whitespace-nowrap text-[14px] text-[var(--color-text-1)]">{t('monitor.integrations.sqlDebugNode')}</span>
+                          <div className="flex flex-col items-start gap-3">
+                            <div className="flex w-full min-w-0 flex-col gap-1">
+                              <div className="flex flex-col items-start gap-1.5">
+                                <Tooltip title={t('monitor.integrations.sqlDebugNodeTip')}>
+                                  <span className="inline-flex items-center whitespace-nowrap text-[14px] text-[var(--color-text-1)]">
+                                    {t('monitor.integrations.sqlDebugNode')}
+                                    <QuestionCircleOutlined className="ml-1 text-[var(--color-text-3)]" />
+                                  </span>
+                                </Tooltip>
                                 <Select
-                                  className="w-[220px]"
-                                  style={{ width: 220 }}
+                                  className="w-[220px] max-w-full"
+                                  style={{ width: 220, maxWidth: '100%' }}
                                   aria-label={t('monitor.integrations.sqlDebugNode')}
                                   value={conn.nodeId}
                                   options={nodes.map((node) => ({ value: node.id, label: node.name }))}
@@ -1054,21 +1090,40 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                 <div className="text-[12px] text-[var(--color-text-3)]">{t('monitor.integrations.sqlDebugNodeHint')}</div>
                               ) : null}
                             </div>
-                            <div className="flex flex-none items-center gap-2">
+                            <div className="flex flex-none flex-col items-start gap-1.5">
+                              <span className="whitespace-nowrap text-[14px] text-[var(--color-text-1)]">{t('monitor.integrations.sqlDebugTimeout')}</span>
+                              <Input
+                                className="w-[128px]"
+                                style={{ width: 128 }}
+                                value={conn.timeout}
+                                suffix="s"
+                                aria-label={t('monitor.integrations.sqlDebugTimeout')}
+                                onChange={(event) => {
+                                  const timeout = event.target.value;
+                                  const next = { ...conn, timeout };
+                                  setDebugConn(next);
+                                  if (debugConfigSaved) writeRememberedConnection(pluginId, next);
+                                }}
+                              />
+                            </div>
+                            <div className="mt-1 flex flex-none items-center gap-2">
                               <Button className="flex-none" onClick={openDebugConfig}>
-                                {chinese ? '调试配置' : 'Debug settings'}
+                                {t('monitor.integrations.sqlDebugConfigTitle')}
                               </Button>
                               <Button type="primary" className="flex-none" loading={!!state?.running} onClick={() => runDebug(key, queryIndex)}>
                                 {state?.running ? t('monitor.integrations.trialRunSpinning') : t('monitor.integrations.trialRun')}
                               </Button>
                             </div>
                           </div>
-                          </>
+                          </div>
                         );
                       })()}
-                      <div className="mt-3 flex items-center gap-2">
+                      </div>
+                      <div className="mt-4 border-t border-[#eef0f4] pt-[14px]">
+                      <div className="flex items-center gap-2">
                         <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
                         <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
+                      </div>
                       </div>
                       <DebugResultBlock
                           result={state?.result}
@@ -1455,26 +1510,26 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                 <div className="flex flex-col gap-3">
                                   <div className="grid grid-cols-[minmax(0,1.6fr)_8rem_minmax(0,1fr)] gap-x-3">
                                     <label className="block min-w-0">
-                                      <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugHost')}</div>
+                                      <FieldLabel required text={t('monitor.integrations.sqlDebugHost')} />
                                       <Input value={conn.host} onChange={(event) => patchConn({ host: event.target.value })} />
                                     </label>
                                     <label className="block min-w-0">
-                                      <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPort')}</div>
+                                      <FieldLabel required text={t('monitor.integrations.sqlDebugPort')} />
                                       <Input value={conn.port} onChange={(event) => patchConn({ port: event.target.value })} />
                                     </label>
                                     <label className="block min-w-0">
-                                      <div className="mb-1 text-[13px]">{databaseFieldLabel}</div>
+                                      <FieldLabel text={databaseFieldLabel} />
                                       <Input value={conn.database} onChange={(event) => patchConn({ database: event.target.value })} />
                                     </label>
                                   </div>
                                   {conn.credentialId ? null : (
                                     <div className="grid grid-cols-2 gap-x-3">
                                       <label className="block min-w-0">
-                                        <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugUsername')}</div>
+                                        <FieldLabel required text={t('monitor.integrations.sqlDebugUsername')} />
                                         <Input value={conn.username} autoComplete="off" name="custom-sql-debug-username" onChange={(event) => patchConn({ username: event.target.value })} />
                                       </label>
                                       <label className="block min-w-0">
-                                        <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPassword')}</div>
+                                        <FieldLabel text={t('monitor.integrations.sqlDebugPassword')} />
                                         <Input.Password
                                           value={conn.password}
                                           autoComplete="new-password"

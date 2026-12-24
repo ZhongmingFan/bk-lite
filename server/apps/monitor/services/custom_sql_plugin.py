@@ -9,7 +9,6 @@ from apps.core.exceptions.base_app_exception import BaseAppException, Validation
 from apps.monitor.models import CollectConfig, MonitorPlugin, MonitorPluginConfigTemplate, MonitorPluginUITemplate
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
 from apps.monitor.utils.instance_id_keys import resolve_metric_instance_id_keys
-from apps.rpc.node_mgmt import NodeMgmt
 
 SQL_TEMPLATE_TYPE = "sql"
 SQL_COLLECTOR = "SQL-Exporter"
@@ -365,13 +364,8 @@ class CustomSqlPluginService:
         configs = list(CollectConfig.objects.filter(monitor_plugin=plugin, is_child=False, config_type=collect_type).order_by("id"))
         if configs and not document["queries"]:
             raise BaseAppException("已有实例在使用这个模版，至少保留一条查询")
-        node_mgmt = NodeMgmt()
-        originals = _deployed_contents(node_mgmt, configs)
-        applied = []
+        # 保存只更新模板本身，不改已下发实例的采集配置；已下发实例由用户在资产页自行选择重新下发。
         try:
-            for config in configs:
-                node_mgmt.update_config_content(config.id, rendered)
-                applied.append(config.id)
             with transaction.atomic():
                 MonitorPluginConfigTemplate.objects.update_or_create(
                     plugin=plugin,
@@ -388,41 +382,11 @@ class CustomSqlPluginService:
                     defaults={"content": rendered},
                 )
                 _sync_metrics(plugin, monitor_object, document)
-                _stamp_applied(plugin, configs, rendered)
+        except BaseAppException:
+            raise
         except Exception as exc:
-            failed = _restore_deployed(node_mgmt, applied, originals)
-            tip = f"；以下配置回滚可能未完成：{', '.join(failed)}" if failed else ""
-            raise BaseAppException(f"采集定义同步到实例失败：{exc}{tip}") from exc
-        return document
-
-
-def _deployed_contents(node_mgmt, configs) -> dict:
-    if not configs:
-        return {}
-    rows = node_mgmt.get_configs_by_ids([config.id for config in configs]) or []
-    contents = {row["id"]: row.get("content") or row.get("config_template") or "" for row in rows}
-    missing = [config.id for config in configs if config.id not in contents]
-    if missing:
-        raise BaseAppException(f"未找到实例的已下发采集配置：{', '.join(missing)}")
-    return contents
-
-
-def _restore_deployed(node_mgmt, applied, originals) -> list:
-    failed = []
-    for config_id in reversed(applied):
-        try:
-            node_mgmt.update_config_content(config_id, originals[config_id])
-        except Exception:
-            failed.append(config_id)
-    return failed
-
-
-def _stamp_applied(plugin, configs, rendered):
-    from apps.monitor.services.collect_config_update import plugin_content_fingerprint, stamp_applied
-
-    for config in configs:
-        stamp_applied(config, plugin_fp=plugin_content_fingerprint(plugin), rendered_content=rendered, hand_edited=False)
-        config.save(update_fields=["applied_content_sha256", "applied_rendered_sha256", "applied_pack_version", "content_hand_edited", "updated_at"])
+            raise BaseAppException(f"采集定义保存失败：{exc}") from exc
+        return {**document, "has_collect_task": bool(configs)}
 
 
 def _series_name(metric) -> str:

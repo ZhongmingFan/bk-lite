@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useScreenAwareRouter } from '@/console-layout';
 import { createPortal } from 'react-dom';
 import CredentialPicker from '@/components/credential-picker';
 import { Button, Cascader, Form, Input, Modal, Select, Spin, Table, Tooltip, message } from 'antd';
@@ -9,6 +11,7 @@ import useIntegrationApi from '@/app/monitor/api/integration';
 import { useCommon } from '@/app/monitor/context/common';
 import { findCascaderPath } from '@/app/monitor/utils/common';
 import { useTranslation } from '@/utils/i18n';
+import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
 
 export const SQL_EDIT_QUERY_STORAGE_PREFIX = 'custom-sql-edit-query:';
 
@@ -397,6 +400,8 @@ const SectionTitle = ({ title, hint }: { title: string; hint?: string }) => (
 
 const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const { t, locale } = useTranslation();
+  const router = useScreenAwareRouter();
+  const searchParams = useSearchParams();
   const { getSqlCollectTemplate, updateSqlCollectTemplate, getSqlDebugTargets, debugSqlQuery } = useIntegrationApi();
   const commonContext = useCommon();
   const [form] = Form.useForm();
@@ -578,7 +583,26 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       const data = await updateSqlCollectTemplate(pluginId, toPayload(values.queries));
       setDbType(data?.db_type || dbType);
       form.setFieldsValue({ queries: toForm(data?.queries) });
-      message.success(t('monitor.integrations.collectSaveSuccess'));
+      // 保存只更新模板。已有采集任务时提示可跳转到资产页，由用户自行选择重新下发，不自动同步。
+      if (data?.has_collect_task) {
+        Modal.confirm({
+          title: t('monitor.integrations.sqlSaveHasTaskTitle'),
+          content: t('monitor.integrations.sqlSaveHasTaskContent'),
+          centered: true,
+          okText: t('monitor.integrations.sqlSaveGoTasks'),
+          cancelText: t('monitor.integrations.sqlSaveStay'),
+          onOk: () =>
+            router.push(
+              buildCollectNeedUpdateAssetUrl({
+                monitorObjectId: searchParams.get('id') || '',
+                pluginId,
+                needUpdate: false
+              })
+            )
+        });
+      } else {
+        message.success(t('common.saveSuccess'));
+      }
     } catch (error: any) {
       message.error(error?.message || t('common.operationFailed'));
     } finally {

@@ -6,7 +6,7 @@ import { useScreenAwareRouter } from '@/console-layout';
 import { createPortal } from 'react-dom';
 import CredentialPicker from '@/components/credential-picker';
 import { Button, Cascader, Form, Input, Modal, Select, Spin, Table, Tooltip, message } from 'antd';
-import { DashboardOutlined, PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { CheckCircleFilled, DashboardOutlined, PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useCommon } from '@/app/monitor/context/common';
 import { findCascaderPath } from '@/app/monitor/utils/common';
@@ -899,9 +899,13 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                               ×
                             </button>
                           </div>
-                          <div className="text-[12px] text-[var(--color-text-3)]">
-                            {active ? `${t('monitor.integrations.sqlCurrentQuery')} · ` : ''}
-                            {t('monitor.integrations.sqlMetricCount', '', { count: metricCount })}
+                          <div className="flex items-center gap-1 text-[12px] text-[var(--color-text-3)]">
+                            {active ? (
+                              <Tooltip title={t('monitor.integrations.sqlCurrentQuery')}>
+                                <CheckCircleFilled className="text-[12px] text-[#1677ff]" />
+                              </Tooltip>
+                            ) : null}
+                            <span>{t('monitor.integrations.sqlMetricCount', '', { count: metricCount })}</span>
                           </div>
                         </div>
                       );

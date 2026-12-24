@@ -733,8 +733,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
           <div className="text-[14px] text-[var(--color-text-2)]">
             {dbLabel
               ? (chinese
-                ? `支持通过 SQL 查询，为 ${dbLabel} 采集自定义指标。请在采集页编写查询，并指定结果中作为维度和数值的列。`
-                : `Use SQL queries to collect custom metrics for ${dbLabel}. Write the queries on the Collect page, and specify which result columns are dimensions and which are values.`)
+                ? `支持通过 SQL 查询，为 ${dbLabel} 采集自定义指标。请在查询内容里面编写查询，并指定结果中作为维度和数值的列。`
+                : `Use SQL queries to collect custom metrics for ${dbLabel}. Write the queries in Query content, and specify which result columns are dimensions and which are values.`)
               : t('monitor.integrations.sqlTemplateHint')}
           </div>
         </div>

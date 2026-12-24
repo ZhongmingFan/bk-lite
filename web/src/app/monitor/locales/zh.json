@@ -1130,7 +1130,7 @@
       "script": "脚本",
       "pullTemplateHint": "PULL 模板不支持父子对象联合采集，如有此类需求，请使用 PUSH 模式。",
       "snmpTemplateHint": "所有监控对象均可创建自定义 SNMP 模板；没有可复用内置模板时，将使用通用 SNMP 接入配置和示例 OID。",
-      "sqlTemplateHint": "支持通过 SQL 查询，为 MySQL、SQL Server、Oracle 和 PostgreSQL 采集自定义指标。请在采集页编写查询，并指定结果中作为维度和数值的列。",
+      "sqlTemplateHint": "支持通过 SQL 查询，为 MySQL、SQL Server、Oracle 和 PostgreSQL 采集自定义指标。请在查询内容里面编写查询，并指定结果中作为维度和数值的列。",
       "sqlQueryId": "查询名称",
       "sqlLabelColumns": "维度列",
       "sqlMetricId": "指标名称",

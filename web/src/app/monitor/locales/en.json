@@ -1130,7 +1130,7 @@
       "script": "Script",
       "pullTemplateHint": "PULL templates do not support joint collection of parent-child objects. If you need this, please use PUSH mode.",
       "snmpTemplateHint": "Custom SNMP templates are available for every monitor object. When no reusable built-in template exists, a generic SNMP configuration with sample OIDs is used.",
-      "sqlTemplateHint": "Use SQL queries to collect custom metrics for MySQL, SQL Server, Oracle, and PostgreSQL. Write the queries on the Collect page, and specify which result columns are dimensions and which are values.",
+      "sqlTemplateHint": "Use SQL queries to collect custom metrics for MySQL, SQL Server, Oracle, and PostgreSQL. Write the queries in Query content, and specify which result columns are dimensions and which are values.",
       "sqlQueryId": "Query name",
       "sqlLabelColumns": "Dimension columns",
       "sqlMetricId": "Metric name",

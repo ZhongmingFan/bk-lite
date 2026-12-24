@@ -856,8 +856,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         </Button>
                       </div>
 
-                      </div>
-
                       {state?.result ? (
                         <DebugResultBlock
                           result={state.result}
@@ -871,6 +869,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           errorTitle={errorTitle}
                         />
                       ) : null}
+
+                      </div>
 
                       <div className="rounded-md border border-[var(--color-border)] p-3">
                         <SectionTitle title={t('monitor.integrations.sqlSectionMetrics')} />
@@ -1289,7 +1289,7 @@ const DebugResultBlock = ({
   const rows = result.rows || [];
   const duration = result.duration_ms == null ? '' : `${Math.round(Number(result.duration_ms))} ms`;
   return (
-    <div className="mt-4 max-h-[320px] max-w-full overflow-auto rounded-md border border-[var(--color-border)] p-3">
+    <div className="mt-3 max-h-[320px] max-w-full overflow-auto rounded-md bg-[var(--color-fill-1,#fafafa)] p-3">
       <div className="mb-2 flex items-center justify-between">
         <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
         {stale ? (

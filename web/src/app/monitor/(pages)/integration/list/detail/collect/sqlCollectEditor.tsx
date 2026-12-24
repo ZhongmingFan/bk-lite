@@ -115,7 +115,8 @@ const emptyMetric = () => ({
   metric_type: 'gauge',
   display_name: '',
   help: '',
-  unit: [] as Array<string | number>
+  unit: [] as Array<string | number>,
+  label_columns: [] as string[]
 });
 
 const emptyQuery = () => ({
@@ -318,40 +319,55 @@ const inferDimensionAndValueColumns = (sql: string, columns: string[], rows: any
   };
 };
 
-// 调试成功后：已配置的维度列/数值列不在本次结果列中时，去掉失效列并按本次结果补回；仍在结果里的配置保留
+// 调试成功后按指标处理：指标自己的维度/数值列不在本次结果列中时，只替换该指标失效的部分；
+// 还没有维度的指标填入本次识别出的维度；仍在结果里的配置保留
 const reconcileConfiguredColumns = (
   columns: string[],
   inferred: { dimensions: string[]; values: string[] },
-  currentLabels: string[],
   currentMetrics: any
 ) => {
   const present = new Set(columns);
-  const next: { label_columns?: string[]; metrics?: any[] } = {};
+  const next: { metrics?: any[] } = {};
+  const columnOf = (metric: any) => String(metric?.value_column || '').trim();
+  const dimsOf = (metric: any) => splitColumns(metric?.label_columns);
+  const inferredDimsFor = (metric: any) => inferred.dimensions.filter((column) => column !== columnOf(metric));
   const inferredMetrics = () =>
-    inferred.values.map((column) => ({ ...emptyMetric(), value_column: column, metric_id: column }));
-
-  if (!currentLabels.length) {
-    if (inferred.dimensions.length) next.label_columns = inferred.dimensions;
-  } else if (currentLabels.some((column) => !present.has(column))) {
-    const kept = currentLabels.filter((column) => present.has(column));
-    next.label_columns = kept.length ? kept : inferred.dimensions;
-  }
+    inferred.values.map((column) => ({
+      ...emptyMetric(),
+      value_column: column,
+      metric_id: column,
+      label_columns: inferred.dimensions.filter((dimension) => dimension !== column)
+    }));
+  const fixDims = (metric: any) => {
+    const dims = dimsOf(metric);
+    if (!dims.length) {
+      const fill = inferredDimsFor(metric);
+      return fill.length ? { ...metric, label_columns: fill } : metric;
+    }
+    if (!dims.some((column) => !present.has(column))) return metric;
+    const kept = dims.filter((column) => present.has(column));
+    return { ...metric, label_columns: kept.length ? kept : inferredDimsFor(metric) };
+  };
 
   if (metricsAreEmpty(currentMetrics)) {
     if (inferred.values.length) next.metrics = inferredMetrics();
-  } else {
-    const rows: any[] = Array.isArray(currentMetrics) ? currentMetrics : [];
-    const columnOf = (metric: any) => String(metric?.value_column || '').trim();
-    const isMissing = (metric: any) => !!columnOf(metric) && !present.has(columnOf(metric));
-    if (rows.some(isMissing)) {
-      const kept = rows.filter((metric) => !isMissing(metric));
-      if (kept.some((metric) => columnOf(metric))) {
-        next.metrics = kept;
-      } else {
-        const replacement = inferredMetrics();
-        next.metrics = replacement.length ? replacement : [{ ...emptyMetric() }];
-      }
+    return next;
+  }
+  const rows: any[] = Array.isArray(currentMetrics) ? currentMetrics : [];
+  const isMissing = (metric: any) => !!columnOf(metric) && !present.has(columnOf(metric));
+  let result = rows;
+  if (rows.some(isMissing)) {
+    const kept = rows.filter((metric) => !isMissing(metric));
+    if (kept.some((metric) => columnOf(metric))) {
+      result = kept;
+    } else {
+      const replacement = inferredMetrics();
+      result = replacement.length ? replacement : [{ ...emptyMetric() }];
     }
+  }
+  result = result.map(fixDims);
+  if (result.length !== rows.length || result.some((metric, index) => metric !== rows[index])) {
+    next.metrics = result;
   }
   return next;
 };
@@ -502,6 +518,11 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
       sql: query.sql || '',
       label_columns: splitColumns(query.label_columns),
       metrics: (query.metrics || []).map((metric: any) => ({
+        // 指标自己有维度字段就用它（包括明确保存的空维度）；旧数据没有该字段时落到查询级 label_columns
+        label_columns:
+          metric.label_columns !== undefined && metric.label_columns !== null
+            ? splitColumns(metric.label_columns)
+            : splitColumns(query.label_columns),
         metric_id: metric.metric_id || '',
         value_column: metric.value_column || '',
         metric_type: metric.metric_type || 'gauge',
@@ -519,8 +540,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     queries: queries.map((query) => ({
       query_id: (query.query_id || '').trim(),
       sql: query.sql || '',
-      label_columns: splitColumns(query.label_columns),
       metrics: (query.metrics || []).map((metric: any) => ({
+        label_columns: splitColumns(metric.label_columns),
         metric_id: (metric.metric_id || '').trim(),
         value_column: (metric.value_column || '').trim(),
         metric_type: metric.metric_type || 'gauge',
@@ -663,12 +684,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     const columns = (result.columns || []).map((column) => String(column));
     if (!columns.length) return;
     const inferred = inferDimensionAndValueColumns(sql, columns, result.rows || []);
-    const currentLabels = splitColumns(form.getFieldValue(['queries', queryIndex, 'label_columns']));
     const currentMetrics = form.getFieldValue(['queries', queryIndex, 'metrics']);
-    const next = reconcileConfiguredColumns(columns, inferred, currentLabels, currentMetrics);
-    if (next.label_columns) {
-      form.setFieldValue(['queries', queryIndex, 'label_columns'], next.label_columns);
-    }
+    const next = reconcileConfiguredColumns(columns, inferred, currentMetrics);
     if (next.metrics) {
       form.setFieldValue(['queries', queryIndex, 'metrics'], next.metrics);
     }
@@ -886,16 +903,14 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
 
                       <Form.List name={[queryField.name, 'metrics']}>
                         {(metricFields, metricOps) => {
-                          const dimensionValues = Array.isArray(watchedQueries?.[queryField.name]?.label_columns)
-                            ? watchedQueries[queryField.name].label_columns
-                            : [];
-                          const dimensionPath = ['queries', queryField.name, 'label_columns'];
                           // 维度下拉选项：只取当前查询调试成功且未过期的结果列名。
                           const dimensionColumns = (() => {
                             const result = state?.result;
                             if (!result?.success || stale(key, querySql(queryIndex))) return [] as string[];
                             return (result.columns || []).map((column) => String(column));
                           })();
+                          // 每个指标单独设置自己的维度，编辑只作用于当前这一行指标。
+                          const dimensionEditor = (dimensionPath: Array<string | number>, dimensionValues: unknown[]) => {
                           const selectedDimensions = dimensionValues.map((item: unknown) => String(item ?? '').trim());
                           const dimensionOptions = (dimValue: unknown, dimensionIndex: number) => {
                             const currentValue = String(dimValue ?? '').trim();
@@ -906,7 +921,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                             if (currentValue && !values.includes(currentValue)) values.unshift(currentValue);
                             return values.map((column) => ({ value: column, label: column }));
                           };
-                          const dimensionEditor = (
+                          return (
                             <div className="flex flex-wrap items-center gap-2">
                               {dimensionValues.map((dimValue: unknown, dimensionIndex: number) => (
                                 <div
@@ -954,9 +969,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                               </Button>
                             </div>
                           );
-                          const dimensionNames = dimensionValues
-                            .map((item: unknown) => String(item ?? '').trim())
-                            .filter(Boolean);
+                          };
                           const rows = metricFields.length
                             ? metricFields.map((field, index) => ({ ...field, metricIndex: index, dimensionOnly: false }))
                             : [{ key: 'dimension-only', name: -1, metricIndex: 0, dimensionOnly: true }];
@@ -1029,8 +1042,18 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   key: 'dimensions',
                                   width: 260,
                                   render: (_: unknown, record: any) => {
-                                    if (record.dimensionOnly || record.metricIndex === 0) return dimensionEditor;
-                                    return dimensionNames.length ? dimensionNames.join(', ') : '--';
+                                    if (record.dimensionOnly) {
+                                      const queryDims = watchedQueries?.[queryField.name]?.label_columns;
+                                      return dimensionEditor(
+                                        ['queries', queryField.name, 'label_columns'],
+                                        Array.isArray(queryDims) ? queryDims : []
+                                      );
+                                    }
+                                    const metricDims = watchedQueries?.[queryField.name]?.metrics?.[record.name]?.label_columns;
+                                    return dimensionEditor(
+                                      ['queries', queryField.name, 'metrics', record.name, 'label_columns'],
+                                      Array.isArray(metricDims) ? metricDims : []
+                                    );
                                   }
                                 },
                                 {
@@ -1095,7 +1118,10 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                               onClick={() => {
                                 const metricsPath = ['queries', queryField.name, 'metrics'];
                                 const currentMetrics = form.getFieldValue(metricsPath) || [];
-                                form.setFieldValue(metricsPath, [...currentMetrics, emptyMetric()]);
+                                const carried = currentMetrics.length
+                                  ? []
+                                  : splitColumns(form.getFieldValue(['queries', queryField.name, 'label_columns']));
+                                form.setFieldValue(metricsPath, [...currentMetrics, { ...emptyMetric(), label_columns: carried }]);
                               }}
                             >
                               {t('monitor.integrations.sqlAddMetric')}

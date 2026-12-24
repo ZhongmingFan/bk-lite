@@ -77,6 +77,22 @@ def _sql_text(value):
     return body
 
 
+def _label_list(raw, upper):
+    labels = []
+    for column in raw or []:
+        name = _ident(column, "标签列").upper() if upper else _ident(column, "标签列")
+        labels.append(name)
+    return labels
+
+
+def metric_label_columns(query, metric):
+    """指标自己的维度列。指标没有维度字段（旧数据）时才用查询级 label_columns；明确保存的空维度不回退。"""
+    own = metric.get("label_columns") if isinstance(metric, dict) else None
+    if own is not None:
+        return list(own) if isinstance(own, list) else []
+    return list(query.get("label_columns") or [])
+
+
 def normalize_collect_document(db_type, payload):
     """校验并规范化采集定义。Oracle 列名转为大写，与未加引号的返回列一致。"""
     if not isinstance(payload, dict):
@@ -95,10 +111,7 @@ def normalize_collect_document(db_type, payload):
         if query_id in seen_query:
             raise BaseAppException(f"查询标识重复：{query_id}")
         seen_query.add(query_id)
-        labels = []
-        for column in item.get("label_columns") or []:
-            name = _ident(column, "标签列").upper() if upper else _ident(column, "标签列")
-            labels.append(name)
+        labels = _label_list(item.get("label_columns"), upper)
         metrics = []
         for metric in item.get("metrics") or []:
             if not isinstance(metric, dict):
@@ -117,8 +130,11 @@ def normalize_collect_document(db_type, payload):
                 value_column = value_column.upper()
             display_name = str(metric.get("display_name") or metric_id).strip() or metric_id
             help_text = str(metric.get("help") or display_name).strip() or display_name
+            own_labels = metric.get("label_columns")
+            metric_labels = labels if own_labels is None else _label_list(own_labels, upper)
             metrics.append(
                 {
+                    "label_columns": metric_labels,
                     "metric_id": metric_id,
                     "value_column": value_column,
                     "metric_type": metric_type,
@@ -151,7 +167,7 @@ def render_collector(document) -> str:
                 f"  - metric_name: {metric['metric_id']}",
                 f"    type: {metric['metric_type']}",
                 f"    help: {json.dumps(metric['help'], ensure_ascii=False)}",
-                f"    key_labels: {json.dumps(query['label_columns'], ensure_ascii=False)}",
+                f"    key_labels: {json.dumps(metric_label_columns(query, metric), ensure_ascii=False)}",
                 f"    values: [{metric['value_column']}]",
                 f"    query_ref: {query['query_id']}",
             ]
@@ -289,6 +305,8 @@ class CustomSqlPluginService:
             for metric in query.get("metrics") or []:
                 if isinstance(metric, dict) and not str(metric.get("unit") or "").strip():
                     metric["unit"] = "none"
+                if isinstance(metric, dict) and metric.get("label_columns") is None:
+                    metric["label_columns"] = list(query.get("label_columns") or [])
         return document
 
     @staticmethod
@@ -453,7 +471,7 @@ def _sync_metrics(plugin, monitor_object, document):
                     "unit": metric["unit"],
                     "data_type": "Number",
                     "description": metric["help"],
-                    "dimensions": [{"name": column, "description": column} for column in query["label_columns"]],
+                    "dimensions": [{"name": column, "description": column} for column in metric_label_columns(query, metric)],
                     "instance_id_keys": instance_id_keys,
                     "is_pre": False,
                     "sort_order": order,

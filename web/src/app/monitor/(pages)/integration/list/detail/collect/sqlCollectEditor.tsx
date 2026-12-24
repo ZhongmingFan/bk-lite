@@ -18,6 +18,10 @@ export const SQL_EDIT_QUERY_STORAGE_PREFIX = 'custom-sql-edit-query:';
 const SQL_DEBUG_CONNECTION_PREFIX = 'custom-sql-debug-connection:';
 const SQL_DEBUG_MODAL_PREFIX = 'custom-sql-debug-modal-open:';
 const MANUAL_CREDENTIAL_VALUE = '__credential_manual__';
+const SQL_IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
+const DIMENSION_COLLAPSE_AFTER = 2;
+const DIMENSION_CHIP_CLASS =
+  'inline-flex h-5 max-w-[7.5rem] min-w-0 items-center overflow-hidden rounded border border-[var(--color-border-1)] bg-[var(--color-fill-1)] px-1 font-mono text-[11px] leading-none text-[var(--color-text-2)]';
 
 interface RememberedDebugConnection {
   host: string;
@@ -326,8 +330,7 @@ const inferDimensionAndValueColumns = (sql: string, columns: string[], rows: any
   };
 };
 
-// 调试成功后按指标处理：指标自己的维度/数值列不在本次结果列中时，只替换该指标失效的部分；
-// 还没有维度的指标填入本次识别出的维度；仍在结果里的配置保留
+// 调试成功后按本次结果刷新指标：数值列还在的保留原配置，新出现的数值列补上，已不在结果里的去掉。
 const reconcileConfiguredColumns = (
   columns: string[],
   inferred: { dimensions: string[]; values: string[] },
@@ -338,13 +341,14 @@ const reconcileConfiguredColumns = (
   const columnOf = (metric: any) => String(metric?.value_column || '').trim();
   const dimsOf = (metric: any) => splitColumns(metric?.label_columns);
   const inferredDimsFor = (metric: any) => inferred.dimensions.filter((column) => column !== columnOf(metric));
-  const inferredMetrics = () =>
-    inferred.values.map((column) => ({
-      ...emptyMetric(),
-      value_column: column,
-      metric_id: column,
-      label_columns: inferred.dimensions.filter((dimension) => dimension !== column)
-    }));
+  const metricForColumn = (column: string) => ({
+    ...emptyMetric(),
+    value_column: column,
+    metric_id: column,
+    help: column,
+    label_columns: inferred.dimensions.filter((dimension) => dimension !== column)
+  });
+  const inferredMetrics = () => inferred.values.map(metricForColumn);
   const fixDims = (metric: any) => {
     const dims = dimsOf(metric);
     if (!dims.length) {
@@ -361,18 +365,33 @@ const reconcileConfiguredColumns = (
     return next;
   }
   const rows: any[] = Array.isArray(currentMetrics) ? currentMetrics : [];
-  const isMissing = (metric: any) => !!columnOf(metric) && !present.has(columnOf(metric));
-  let result = rows;
-  if (rows.some(isMissing)) {
-    const kept = rows.filter((metric) => !isMissing(metric));
-    if (kept.some((metric) => columnOf(metric))) {
-      result = kept;
-    } else {
-      const replacement = inferredMetrics();
-      result = replacement.length ? replacement : [{ ...emptyMetric() }];
-    }
+  const existingByColumn = new Map<string, any>();
+  rows.forEach((metric) => {
+    const column = columnOf(metric);
+    if (column && !existingByColumn.has(column)) existingByColumn.set(column, metric);
+  });
+  let result: any[];
+  if (inferred.values.length) {
+    const used = new Set<string>();
+    result = inferred.values.map((column) => {
+      used.add(column);
+      const existing = existingByColumn.get(column);
+      return fixDims(existing || metricForColumn(column));
+    });
+    rows.forEach((metric) => {
+      const column = columnOf(metric);
+      if (column && present.has(column) && !used.has(column)) {
+        used.add(column);
+        result.push(fixDims(metric));
+      }
+    });
+  } else {
+    const kept = rows.filter((metric) => {
+      const column = columnOf(metric);
+      return !column || present.has(column);
+    });
+    result = kept.some((metric) => columnOf(metric)) ? kept.map(fixDims) : [{ ...emptyMetric() }];
   }
-  result = result.map(fixDims);
   if (result.length !== rows.length || result.some((metric, index) => metric !== rows[index])) {
     next.metrics = result;
   }
@@ -408,9 +427,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dbType, setDbType] = useState('');
-  const [saveAttempted, setSaveAttempted] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [listSlot, setListSlot] = useState<HTMLElement | null>(null);
+  const [expandedDimensionKeys, setExpandedDimensionKeys] = useState<string[]>([]);
 
   useEffect(() => {
     const find = () => {
@@ -539,7 +558,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
             : splitColumns(query.label_columns),
         metric_id: metric.metric_id || '',
         value_column: metric.value_column || '',
-        metric_type: metric.metric_type || 'gauge',
+        metric_type: 'gauge',
         display_name: metric.display_name || '',
         help: metric.help || '',
         unit: (() => {
@@ -558,7 +577,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
         label_columns: splitColumns(metric.label_columns),
         metric_id: (metric.metric_id || '').trim(),
         value_column: (metric.value_column || '').trim(),
-        metric_type: metric.metric_type || 'gauge',
+        metric_type: 'gauge',
         display_name: '',
         help: (metric.help || '').trim(),
         unit: unitLeaf(metric.unit).trim() || 'none'
@@ -566,8 +585,42 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     }))
   });
 
+  const identRuleMessage = t('monitor.integrations.sqlQueryNameRule');
+
+  const queryIdRules = [
+    { required: true, message: t('common.required') },
+    {
+      validator: async (_: unknown, value: unknown) => {
+        const text = String(value || '').trim();
+        if (!text) return;
+        if (!SQL_IDENT.test(text)) throw new Error(identRuleMessage);
+        const queries = form.getFieldValue('queries') || [];
+        const same = queries.filter((query: any) => String(query?.query_id || '').trim() === text);
+        if (same.length > 1) throw new Error(t('monitor.integrations.sqlQueryNameDuplicate'));
+      }
+    }
+  ];
+
+  const metricIdentRules = (kind: 'metric_id' | 'value_column') => [
+    { required: true, message: t('common.required') },
+    {
+      validator: async (_: unknown, value: unknown) => {
+        const text = String(value || '').trim();
+        if (!text) return;
+        if (!SQL_IDENT.test(text)) throw new Error(identRuleMessage);
+        if (kind !== 'metric_id') return;
+        const queries = form.getFieldValue('queries') || [];
+        const ids = queries.flatMap((query: any) =>
+          (Array.isArray(query?.metrics) ? query.metrics : []).map((metric: any) => String(metric?.metric_id || '').trim())
+        );
+        if (ids.filter((id: string) => id === text).length > 1) {
+          throw new Error(t('monitor.integrations.sqlMetricIdDuplicate'));
+        }
+      }
+    }
+  ];
+
   const handleSave = async () => {
-    setSaveAttempted(true);
     let values;
     try {
       values = await form.validateFields();
@@ -772,6 +825,13 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
     if (next.metrics) {
       form.setFieldValue(['queries', queryIndex, 'metrics'], next.metrics);
     }
+    const metricCount = (next.metrics || form.getFieldValue(['queries', queryIndex, 'metrics']) || []).length;
+    const names: Array<Array<string | number>> = [['queries', queryIndex, 'query_id']];
+    for (let metricIndex = 0; metricIndex < metricCount; metricIndex += 1) {
+      names.push(['queries', queryIndex, 'metrics', metricIndex, 'value_column']);
+      names.push(['queries', queryIndex, 'metrics', metricIndex, 'metric_id']);
+    }
+    form.validateFields(names).catch(() => undefined);
   };
 
   const stale = (key: string, sql: string) => {
@@ -945,7 +1005,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                             </span>
                           }
                           name={[queryField.name, 'query_id']}
-                          rules={[{ required: true, message: t('common.required') }]}
+                          validateTrigger={['onChange', 'onBlur']}
+                          rules={queryIdRules}
                         >
                           <Input className="w-[260px]" placeholder="pending_orders" />
                         </Form.Item>
@@ -967,16 +1028,47 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       </Form.Item>
                       </div>
 
-                      {/* 调试配置、调试按钮放在调试结果方框外面、方框上方，靠右排列。 */}
-                      <div className="mt-3 flex justify-end">
-                      <div className="flex flex-none items-center gap-2">
-                        <Button className="flex-none" onClick={openDebugConfig}>
-                          {chinese ? '调试配置' : 'Debug settings'}
-                        </Button>
-                        <Button type="primary" className="flex-none" loading={!!state?.running} onClick={() => runDebug(key, queryIndex)}>
-                          {state?.running ? t('monitor.integrations.trialRunSpinning') : t('monitor.integrations.trialRun')}
-                        </Button>
-                      </div>
+                      {/* 「调试」分区：浅灰工具条从左往右为执行节点、调试配置、调试；调试结果标题在结果方框外面。 */}
+                      {(() => {
+                        const conn = debugConn || blankDebug(instances.length > 0);
+                        const instanceMode = instances.length > 0 && conn.mode === 'instance';
+                        return (
+                          <>
+                          <div className="mt-[14px] [&>div]:mb-0">
+                            <SectionTitle title={t('monitor.integrations.sqlSectionDebug')} />
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center justify-start gap-3 rounded-md border border-[#eef0f4] bg-[#f7f8fa] px-3 py-2">
+                            <div className="flex min-w-0 flex-col gap-1">
+                              <div className="flex items-center gap-2">
+                                <span className="whitespace-nowrap text-[14px] text-[var(--color-text-1)]">{t('monitor.integrations.sqlDebugNode')}</span>
+                                <Select
+                                  className="w-[220px]"
+                                  style={{ width: 220 }}
+                                  aria-label={t('monitor.integrations.sqlDebugNode')}
+                                  value={conn.nodeId}
+                                  options={nodes.map((node) => ({ value: node.id, label: node.name }))}
+                                  onChange={(value) => patchConn({ nodeId: value })}
+                                />
+                              </div>
+                              {instanceMode ? (
+                                <div className="text-[12px] text-[var(--color-text-3)]">{t('monitor.integrations.sqlDebugNodeHint')}</div>
+                              ) : null}
+                            </div>
+                            <div className="flex flex-none items-center gap-2">
+                              <Button className="flex-none" onClick={openDebugConfig}>
+                                {chinese ? '调试配置' : 'Debug settings'}
+                              </Button>
+                              <Button type="primary" className="flex-none" loading={!!state?.running} onClick={() => runDebug(key, queryIndex)}>
+                                {state?.running ? t('monitor.integrations.trialRunSpinning') : t('monitor.integrations.trialRun')}
+                              </Button>
+                            </div>
+                          </div>
+                          </>
+                        );
+                      })()}
+                      <div className="mt-3 flex items-center gap-2">
+                        <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
+                        <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
                       </div>
                       <DebugResultBlock
                           result={state?.result}
@@ -1001,6 +1093,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           // 每个指标单独设置自己的维度，编辑只作用于当前这一行指标。
                           const dimensionEditor = (dimensionPath: Array<string | number>, dimensionValues: unknown[]) => {
                           const selectedDimensions = dimensionValues.map((item: unknown) => String(item ?? '').trim());
+                          const dimensionKey = dimensionPath.join('.');
+                          const expanded = expandedDimensionKeys.includes(dimensionKey);
+                          const collapsed = dimensionValues.length > DIMENSION_COLLAPSE_AFTER && !expanded;
                           const dimensionOptions = (dimValue: unknown, dimensionIndex: number) => {
                             const currentValue = String(dimValue ?? '').trim();
                             const taken = new Set(
@@ -1010,6 +1105,36 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                             if (currentValue && !values.includes(currentValue)) values.unshift(currentValue);
                             return values.map((column) => ({ value: column, label: column }));
                           };
+                          const expandDimensions = () => {
+                            setExpandedDimensionKeys((current) => (current.includes(dimensionKey) ? current : [...current, dimensionKey]));
+                          };
+                          const collapseDimensions = () => {
+                            setExpandedDimensionKeys((current) => current.filter((item) => item !== dimensionKey));
+                          };
+                          if (collapsed) {
+                            const names = selectedDimensions.filter(Boolean);
+                            const visibleNames = names.slice(0, DIMENSION_COLLAPSE_AFTER);
+                            const hiddenCount = Math.max(names.length - visibleNames.length, 0);
+                            return (
+                              <button
+                                type="button"
+                                aria-expanded={false}
+                                aria-label={t('monitor.integrations.sqlDimensionExpand')}
+                                title={names.join(', ')}
+                                className="flex max-w-full min-w-0 flex-nowrap items-center gap-1 overflow-hidden rounded-md px-0 py-1 text-left hover:opacity-80"
+                                onClick={expandDimensions}
+                              >
+                                {visibleNames.map((name) => (
+                                  <span key={name} className={DIMENSION_CHIP_CLASS}>
+                                    <span className="min-w-0 truncate">{name}</span>
+                                  </span>
+                                ))}
+                                {hiddenCount ? (
+                                  <span className="flex-none text-[12px] text-[var(--color-text-3)]">+{hiddenCount}</span>
+                                ) : null}
+                              </button>
+                            );
+                          }
                           return (
                             <div className="flex flex-wrap items-center gap-2">
                               {dimensionValues.map((dimValue: unknown, dimensionIndex: number) => (
@@ -1049,13 +1174,19 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                 type="link"
                                 className="px-0"
                                 icon={<PlusOutlined />}
+                                aria-label={t('monitor.integrations.sqlAddDimension')}
+                                title={t('monitor.integrations.sqlAddDimension')}
                                 onClick={() => {
                                   const current = Array.isArray(form.getFieldValue(dimensionPath)) ? [...form.getFieldValue(dimensionPath)] : [];
+                                  expandDimensions();
                                   form.setFieldValue(dimensionPath, [...current, '']);
                                 }}
-                              >
-                                {t('monitor.integrations.sqlAddDimension')}
-                              </Button>
+                              />
+                              {dimensionValues.length > DIMENSION_COLLAPSE_AFTER ? (
+                                <Button type="link" className="px-0" onClick={collapseDimensions}>
+                                  {t('monitor.integrations.sqlDimensionCollapse')}
+                                </Button>
+                              ) : null}
                             </div>
                           );
                           };
@@ -1070,6 +1201,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                               rowKey="key"
                               dataSource={rows}
                               tableLayout="fixed"
+                              scroll={{ x: 'max-content' }}
+                              className="[&_.ant-table-cell]:align-top"
                               columns={[
                                 {
                                   title: t('common.id'),
@@ -1092,8 +1225,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                         <Form.Item
                                           className="mb-0"
                                           name={[record.name, 'value_column']}
-                                          validateTrigger={saveAttempted ? 'onChange' : []}
-                                          rules={[{ required: true, message: t('common.required') }]}
+                                          validateTrigger={['onChange', 'onBlur']}
+                                          rules={metricIdentRules('value_column')}
                                         >
                                           <Input />
                                         </Form.Item>
@@ -1115,8 +1248,8 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                       <Form.Item
                                         className="mb-0"
                                         name={[record.name, 'metric_id']}
-                                        validateTrigger={saveAttempted ? 'onChange' : []}
-                                        rules={[{ required: true, message: t('common.required') }]}
+                                        validateTrigger={['onChange', 'onBlur']}
+                                        rules={metricIdentRules('metric_id')}
                                       >
                                         <Input />
                                       </Form.Item>
@@ -1144,22 +1277,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                       Array.isArray(metricDims) ? metricDims : []
                                     );
                                   }
-                                },
-                                {
-                                  title: t('monitor.integrations.dataType'),
-                                  key: 'metric_type',
-                                  width: 170,
-                                  render: (_: unknown, record: any) =>
-                                    record.dimensionOnly ? null : (
-                                      <Form.Item className="mb-0" name={[record.name, 'metric_type']}>
-                                        <Select
-                                          options={[
-                                            { value: 'gauge', label: t('monitor.integrations.number') },
-                                            { value: 'counter', label: t('monitor.integrations.number') }
-                                          ]}
-                                        />
-                                      </Form.Item>
-                                    )
                                 },
                                 {
                                   title: t('monitor.integrations.sqlUnit'),
@@ -1229,13 +1346,22 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       open={debugModalOpen}
                       width={720}
                       centered
-                      styles={{ body: { overflowX: 'hidden', maxWidth: '100%' } }}
-                      footer={null}
+                      styles={{ body: { overflowX: 'hidden', maxWidth: '100%', maxHeight: 'calc(100vh - 240px)', overflowY: 'auto' } }}
+                      footer={
+                        <div className="flex justify-end gap-2">
+                          <Button onClick={cancelDebugConfig}>
+                            {t('monitor.integrations.sqlDebugCancel')}
+                          </Button>
+                          <Button type="primary" onClick={saveDebugConfig}>
+                            {t('common.confirm')}
+                          </Button>
+                        </div>
+                      }
                       maskClosable={false}
                       onCancel={cancelDebugConfig}
                       title={<span>{t('monitor.integrations.sqlDebugConfigTitle')}</span>}
                     >
-                          <div className="rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
+                          <div>
                             <div className="mb-4 rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1,#fafafa)] px-3 py-2 text-[12px] text-[var(--color-text-3)]">
                               {t('monitor.integrations.sqlDebugConfigHint')}
                             </div>
@@ -1290,29 +1416,16 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                     {t('monitor.integrations.sqlDebugInstanceHint')}
                                   </div>
                                 </div>
-                                <div className="min-w-0">
-                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugNode')}</div>
-                                  <Select
-                                    className="w-full"
-                                    value={conn.nodeId}
-                                    options={nodes.map((node) => ({ value: node.id, label: node.name }))}
-                                    onChange={(value) => patchConn({ nodeId: value })}
-                                  />
-                                  <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
-                                    {t('monitor.integrations.sqlDebugNodeHint')}
-                                  </div>
-                                </div>
                               </div>
                               </div>
                             ) : (
                               <div className="flex flex-col gap-3">
                                 <div className="rounded-md border border-[var(--color-border)] p-3">
-                                <div className="mb-3 text-[13px] font-medium text-[var(--color-text-1)]">{t('monitor.integrations.credentialPick', '凭据')}</div>
+                                <div className="mb-2 text-[13px] font-medium text-[var(--color-text-1)]">{t('monitor.integrations.credentialPick', '凭据')}</div>
                                 <div className="grid grid-cols-2 gap-x-4">
                                   <div className="min-w-0">
-                                  <div className="mb-1 text-[13px]">{t('monitor.integrations.credentialPick', '凭据')}</div>
                                   {/* 凭据下拉与刷新按钮都在 CredentialPicker 内部一行排列，这里限制在本列宽度内，刷新按钮不伸出字段外。 */}
-                                  <div className="w-full">
+                                  <div className="w-full" aria-label={t('monitor.integrations.credentialPick', '凭据')}>
                                   <CredentialPicker
                                     category="database"
                                     types={['sql']}
@@ -1339,21 +1452,23 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                 </div>
                                 <div className="rounded-md border border-[var(--color-border)] p-3">
                                 <div className="mb-3 text-[13px] font-medium text-[var(--color-text-1)]">{t('monitor.integrations.sqlDebugConfigConnection')}</div>
-                                <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                                  <label className="block min-w-0">
-                                    <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugHost')}</div>
-                                    <Input value={conn.host} onChange={(event) => patchConn({ host: event.target.value })} />
-                                  </label>
-                                  <label className="block min-w-0">
-                                    <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPort')}</div>
-                                    <Input value={conn.port} onChange={(event) => patchConn({ port: event.target.value })} />
-                                  </label>
-                                  <label className="block min-w-0">
-                                    <div className="mb-1 text-[13px]">{databaseFieldLabel}</div>
-                                    <Input value={conn.database} onChange={(event) => patchConn({ database: event.target.value })} />
-                                  </label>
+                                <div className="flex flex-col gap-3">
+                                  <div className="grid grid-cols-[minmax(0,1.6fr)_8rem_minmax(0,1fr)] gap-x-3">
+                                    <label className="block min-w-0">
+                                      <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugHost')}</div>
+                                      <Input value={conn.host} onChange={(event) => patchConn({ host: event.target.value })} />
+                                    </label>
+                                    <label className="block min-w-0">
+                                      <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugPort')}</div>
+                                      <Input value={conn.port} onChange={(event) => patchConn({ port: event.target.value })} />
+                                    </label>
+                                    <label className="block min-w-0">
+                                      <div className="mb-1 text-[13px]">{databaseFieldLabel}</div>
+                                      <Input value={conn.database} onChange={(event) => patchConn({ database: event.target.value })} />
+                                    </label>
+                                  </div>
                                   {conn.credentialId ? null : (
-                                    <>
+                                    <div className="grid grid-cols-2 gap-x-3">
                                       <label className="block min-w-0">
                                         <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugUsername')}</div>
                                         <Input value={conn.username} autoComplete="off" name="custom-sql-debug-username" onChange={(event) => patchConn({ username: event.target.value })} />
@@ -1367,34 +1482,12 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                           onChange={(event) => patchConn({ password: event.target.value })}
                                         />
                                       </label>
-                                    </>
+                                    </div>
                                   )}
                                 </div>
                                 </div>
-                                <div className="rounded-md border border-[var(--color-border)] p-3">
-                                <div className="mb-3 text-[13px] font-medium text-[var(--color-text-1)]">{t('monitor.integrations.sqlDebugNode')}</div>
-                                <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                                  <label className="block min-w-0">
-                                    <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugNode')}</div>
-                                    <Select
-                                      className="w-full"
-                                      value={conn.nodeId}
-                                      options={nodes.map((node) => ({ value: node.id, label: node.name }))}
-                                      onChange={(value) => patchConn({ nodeId: value })}
-                                    />
-                                  </label>
-                                </div>
-                              </div>
                               </div>
                             )}
-                            <div className="mt-4 flex justify-end gap-2 border-t border-[var(--color-border)] pt-3">
-                              <Button onClick={cancelDebugConfig}>
-                                {t('monitor.integrations.sqlDebugCancel')}
-                              </Button>
-                              <Button type="primary" onClick={saveDebugConfig}>
-                                {t('common.confirm')}
-                              </Button>
-                            </div>
                           </div>
 
                     </Modal>
@@ -1431,14 +1524,8 @@ const DebugResultBlock = ({
   const duration = result?.duration_ms == null ? '' : `${Math.round(Number(result.duration_ms))} ms`;
   return (
     <div className="mt-2 max-w-full rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
-          <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
-        </div>
-      </div>
       {result ? (
-        <div className="mt-2 text-[13px]">
+        <div className="text-[13px]">
         {stale ? (
           <span className="text-[#faad14]">{t('monitor.integrations.sqlDebugStale')}</span>
         ) : result.success ? (

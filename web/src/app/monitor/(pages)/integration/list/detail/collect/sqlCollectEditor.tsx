@@ -833,9 +833,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                         </Form.Item>
                       </div>
                       <div className="mb-1 text-[14px]">{t('monitor.integrations.sqlQuery')}</div>
-                      <div className="flex items-end gap-3">
+                      <div>
                       <Form.Item
-                        className="mb-0 min-w-0 flex-1"
+                        className="mb-0 min-w-0 w-full"
                         style={{ marginBottom: 0 }}
                         name={[queryField.name, 'sql']}
                         rules={[{ required: true, message: t('common.required') }]}
@@ -847,18 +847,19 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           placeholder="SELECT region, status, pending_count, amount FROM orders"
                         />
                       </Form.Item>
-                        <Button type="primary" className="flex-none self-end" loading={!!state?.running} onClick={toggleDebug}>
-                          {state?.running
-                            ? t('monitor.integrations.trialRunSpinning')
-                            : state?.result
-                              ? t('monitor.integrations.reTrialRun')
-                              : t('monitor.integrations.trialRun')}
-                        </Button>
                       </div>
 
-                      {state?.result ? (
-                        <DebugResultBlock
-                          result={state.result}
+                      <DebugResultBlock
+                          result={state?.result}
+                          action={
+                            <Button type="primary" className="flex-none" loading={!!state?.running} onClick={toggleDebug}>
+                              {state?.running
+                                ? t('monitor.integrations.trialRunSpinning')
+                                : state?.result
+                                  ? t('monitor.integrations.reTrialRun')
+                                  : t('monitor.integrations.trialRun')}
+                            </Button>
+                          }
                           stale={stale(key, querySql(queryIndex))}
                           labels={splitColumns(form.getFieldValue(['queries', queryField.name, 'label_columns']))}
                           values={(form.getFieldValue(['queries', queryField.name, 'metrics']) || [])
@@ -868,7 +869,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                           t={t}
                           errorTitle={errorTitle}
                         />
-                      ) : null}
 
                       </div>
 
@@ -1270,6 +1270,7 @@ const pickClass = (active: boolean, stale: boolean) =>
 
 const DebugResultBlock = ({
   result,
+  action,
   stale,
   labels,
   values,
@@ -1277,7 +1278,8 @@ const DebugResultBlock = ({
   t,
   errorTitle
 }: {
-  result: DebugResult;
+  result?: DebugResult | null;
+  action?: React.ReactNode;
   stale: boolean;
   labels: string[];
   values: string[];
@@ -1285,14 +1287,15 @@ const DebugResultBlock = ({
   t: (key: string, fallback?: string) => string;
   errorTitle: (errorType?: string) => string;
 }) => {
-  const columns = result.columns || [];
-  const rows = result.rows || [];
-  const duration = result.duration_ms == null ? '' : `${Math.round(Number(result.duration_ms))} ms`;
+  const columns = result?.columns || [];
+  const rows = result?.rows || [];
+  const duration = result?.duration_ms == null ? '' : `${Math.round(Number(result.duration_ms))} ms`;
   return (
-    <div className="mt-3 max-h-[320px] max-w-full overflow-auto rounded-md bg-[var(--color-fill-1,#fafafa)] p-3">
-      <div className="mb-2 flex items-center justify-between">
+    <div className="mt-3 max-w-full rounded-md bg-[var(--color-fill-1,#fafafa)] p-3">
+      <div className={`flex items-center justify-between gap-3 ${result ? 'mb-2' : ''}`}>
         <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
-        {stale ? (
+        <div className="flex flex-none items-center gap-3">
+        {result ? (stale ? (
           <span className="text-[13px] text-[#faad14]">{t('monitor.integrations.sqlDebugStale')}</span>
         ) : result.success ? (
           <span className="text-[13px] text-[#1ac44a]">
@@ -1302,8 +1305,12 @@ const DebugResultBlock = ({
           </span>
         ) : (
           <span className="text-[13px] text-[#ff4d4f]">{t('monitor.integrations.sqlDebugFailed')}</span>
-        )}
+        )) : null}
+        {action}
+        </div>
       </div>
+      {result ? (
+      <div className="max-h-[320px] max-w-full overflow-auto">
       {stale ? (
         <div className="rounded-md bg-[#fffbe6] px-3 py-2 text-[13px] text-[#ad6800]">
           {t('monitor.integrations.sqlDebugStale')}
@@ -1375,6 +1382,8 @@ const DebugResultBlock = ({
           ) : null}
         </div>
       )}
+      </div>
+      ) : null}
     </div>
   );
 };

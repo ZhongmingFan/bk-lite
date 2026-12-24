@@ -967,18 +967,19 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       </Form.Item>
                       </div>
 
+                      {/* 调试配置、调试按钮放在调试结果方框外面、方框上方，靠右排列。 */}
+                      <div className="mt-3 flex justify-end">
+                      <div className="flex flex-none items-center gap-2">
+                        <Button className="flex-none" onClick={openDebugConfig}>
+                          {chinese ? '调试配置' : 'Debug settings'}
+                        </Button>
+                        <Button type="primary" className="flex-none" loading={!!state?.running} onClick={() => runDebug(key, queryIndex)}>
+                          {state?.running ? t('monitor.integrations.trialRunSpinning') : t('monitor.integrations.trialRun')}
+                        </Button>
+                      </div>
+                      </div>
                       <DebugResultBlock
                           result={state?.result}
-                          action={
-                            <div className="flex flex-none items-center gap-2">
-                              <Button className="flex-none" onClick={openDebugConfig}>
-                                {chinese ? '调试配置' : 'Debug settings'}
-                              </Button>
-                              <Button type="primary" className="flex-none" loading={!!state?.running} onClick={() => runDebug(key, queryIndex)}>
-                                {state?.running ? t('monitor.integrations.trialRunSpinning') : t('monitor.integrations.trialRun')}
-                              </Button>
-                            </div>
-                          }
                           stale={stale(key, querySql(queryIndex))}
                           t={t}
                           errorTitle={errorTitle}
@@ -1416,13 +1417,11 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
 
 const DebugResultBlock = ({
   result,
-  action,
   stale,
   t,
   errorTitle
 }: {
   result?: DebugResult | null;
-  action?: React.ReactNode;
   stale: boolean;
   t: (key: string, fallback?: string) => string;
   errorTitle: (errorType?: string) => string;
@@ -1431,13 +1430,12 @@ const DebugResultBlock = ({
   const rows = result?.rows || [];
   const duration = result?.duration_ms == null ? '' : `${Math.round(Number(result.duration_ms))} ms`;
   return (
-    <div className="mt-3 max-w-full rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
+    <div className="mt-2 max-w-full rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
           <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
         </div>
-        {action}
       </div>
       {result ? (
         <div className="mt-2 text-[13px]">

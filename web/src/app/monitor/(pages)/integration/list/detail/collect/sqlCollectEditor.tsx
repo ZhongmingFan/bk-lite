@@ -983,7 +983,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                               tableLayout="fixed"
                               columns={[
                                 {
-                                  title: t('monitor.integrations.sqlValueColumn'),
+                                  title: t('common.id'),
                                   key: 'value_column',
                                   width: 160,
                                   render: (_: unknown, record: any) => {
@@ -1018,7 +1018,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   }
                                 },
                                 {
-                                  title: t('monitor.integrations.sqlMetricId'),
+                                  title: t('common.name'),
                                   key: 'metric_id',
                                   width: 160,
                                   render: (_: unknown, record: any) =>
@@ -1057,7 +1057,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   }
                                 },
                                 {
-                                  title: t('monitor.integrations.sqlMetricType'),
+                                  title: t('monitor.integrations.dataType'),
                                   key: 'metric_type',
                                   width: 170,
                                   render: (_: unknown, record: any) =>
@@ -1084,7 +1084,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                     )
                                 },
                                 {
-                                  title: t('monitor.integrations.sqlHelp'),
+                                  title: t('common.descripition'),
                                   key: 'help',
                                   width: 180,
                                   render: (_: unknown, record: any) =>

@@ -1228,18 +1228,16 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                       footer={null}
                       maskClosable={false}
                       onCancel={cancelDebugConfig}
-                      title={
-                        <div className="flex flex-wrap items-baseline gap-2">
-                          <span>{t('monitor.integrations.sqlSectionDebug')}</span>
-                          <span className="text-[12px] font-normal text-[var(--color-text-3)]">
-                            {t('monitor.integrations.sqlDebugPanelHint')}
-                          </span>
-                        </div>
-                      }
+                      title={<span>{t('monitor.integrations.sqlDebugConfigTitle')}</span>}
                     >
-                          <div>
+                          <div className="rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
+                            <div className="mb-4 rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1,#fafafa)] px-3 py-2 text-[12px] text-[var(--color-text-3)]">
+                              {t('monitor.integrations.sqlDebugConfigHint')}
+                            </div>
                             {instances.length > 0 ? (
-                              <div className="mb-3 inline-flex rounded-md bg-[var(--color-fill-2,#f0f0f0)] p-1">
+                              <div className="mb-4">
+                              <div className="mb-2 text-[13px] font-medium text-[var(--color-text-1)]">{t('monitor.integrations.sqlDebugConfigSource')}</div>
+                              <div className="inline-flex rounded-md bg-[var(--color-fill-2,#f0f0f0)] p-1">
                                 <Button
                                   size="small"
                                   type={conn.mode === 'instance' ? 'primary' : 'text'}
@@ -1261,10 +1259,13 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   {t('monitor.integrations.sqlDebugTemp')}
                                 </Button>
                               </div>
+                              </div>
                             ) : null}
                             {instances.length > 0 && conn.mode === 'instance' ? (
+                              <div className="rounded-md border border-[var(--color-border)] p-3">
+                              <div className="mb-3 text-[13px] font-medium text-[var(--color-text-1)]">{t('monitor.integrations.sqlDebugConfigConnection')}</div>
                               <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                                <div>
+                                <div className="min-w-0">
                                   <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugInstanceLabel')}</div>
                                   <Select
                                     className="w-full"
@@ -1284,7 +1285,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                     {t('monitor.integrations.sqlDebugInstanceHint')}
                                   </div>
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugNode')}</div>
                                   <Select
                                     className="w-full"
@@ -1297,13 +1298,16 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   </div>
                                 </div>
                               </div>
+                              </div>
                             ) : (
-                              <div>
-                                <div className="mb-3 grid grid-cols-2 gap-x-4">
+                              <div className="flex flex-col gap-3">
+                                <div className="rounded-md border border-[var(--color-border)] p-3">
+                                <div className="mb-3 text-[13px] font-medium text-[var(--color-text-1)]">{t('monitor.integrations.credentialPick', '凭据')}</div>
+                                <div className="grid grid-cols-2 gap-x-4">
                                   <div className="min-w-0">
                                   <div className="mb-1 text-[13px]">{t('monitor.integrations.credentialPick', '凭据')}</div>
-                                  {/* 右侧刷新按钮约占 40px，向右伸出，使凭据下拉框与下方字段同宽。 */}
-                                  <div className="w-[calc(100%+40px)]">
+                                  {/* 凭据下拉与刷新按钮都在 CredentialPicker 内部一行排列，这里限制在本列宽度内，刷新按钮不伸出字段外。 */}
+                                  <div className="w-full">
                                   <CredentialPicker
                                     category="database"
                                     types={['sql']}
@@ -1327,6 +1331,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   ) : null}
                                   </div>
                                 </div>
+                                </div>
+                                <div className="rounded-md border border-[var(--color-border)] p-3">
+                                <div className="mb-3 text-[13px] font-medium text-[var(--color-text-1)]">{t('monitor.integrations.sqlDebugConfigConnection')}</div>
                                 <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                                   <label className="block min-w-0">
                                     <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugHost')}</div>
@@ -1340,7 +1347,6 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                     <div className="mb-1 text-[13px]">{databaseFieldLabel}</div>
                                     <Input value={conn.database} onChange={(event) => patchConn({ database: event.target.value })} />
                                   </label>
-                                  <div />
                                   {conn.credentialId ? null : (
                                     <>
                                       <label className="block min-w-0">
@@ -1358,6 +1364,11 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                       </label>
                                     </>
                                   )}
+                                </div>
+                                </div>
+                                <div className="rounded-md border border-[var(--color-border)] p-3">
+                                <div className="mb-3 text-[13px] font-medium text-[var(--color-text-1)]">{t('monitor.integrations.sqlDebugNode')}</div>
+                                <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                                   <label className="block min-w-0">
                                     <div className="mb-1 text-[13px]">{t('monitor.integrations.sqlDebugNode')}</div>
                                     <Select
@@ -1369,8 +1380,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   </label>
                                 </div>
                               </div>
+                              </div>
                             )}
-                            <div className="mt-4 flex justify-end gap-2">
+                            <div className="mt-4 flex justify-end gap-2 border-t border-[var(--color-border)] pt-3">
                               <Button onClick={cancelDebugConfig}>
                                 {t('monitor.integrations.sqlDebugCancel')}
                               </Button>

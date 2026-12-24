@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import CredentialPicker from '@/components/credential-picker';
 import { Button, Cascader, Form, Input, Modal, Select, Spin, Table, Tooltip, message } from 'antd';
-import { PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { DashboardOutlined, PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useCommon } from '@/app/monitor/context/common';
 import { findCascaderPath } from '@/app/monitor/utils/common';
@@ -853,6 +853,22 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                             ? watchedQueries[queryField.name].label_columns
                             : [];
                           const dimensionPath = ['queries', queryField.name, 'label_columns'];
+                          // 维度下拉选项：只取当前查询调试成功且未过期的结果列名。
+                          const dimensionColumns = (() => {
+                            const result = state?.result;
+                            if (!result?.success || stale(key, querySql(queryIndex))) return [] as string[];
+                            return (result.columns || []).map((column) => String(column));
+                          })();
+                          const selectedDimensions = dimensionValues.map((item: unknown) => String(item ?? '').trim());
+                          const dimensionOptions = (dimValue: unknown, dimensionIndex: number) => {
+                            const currentValue = String(dimValue ?? '').trim();
+                            const taken = new Set(
+                              selectedDimensions.filter((item: string, index: number) => index !== dimensionIndex && item)
+                            );
+                            const values = dimensionColumns.filter((column) => !taken.has(column) || column === currentValue);
+                            if (currentValue && !values.includes(currentValue)) values.unshift(currentValue);
+                            return values.map((column) => ({ value: column, label: column }));
+                          };
                           const dimensionEditor = (
                             <div className="flex flex-wrap items-center gap-2">
                               {dimensionValues.map((dimValue: unknown, dimensionIndex: number) => (
@@ -860,15 +876,17 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                   key={dimensionIndex}
                                   className="inline-flex h-[34px] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-1)] pl-1 pr-1"
                                 >
-                                  <Input
+                                  <Select
                                     variant="borderless"
-                                    className="px-2"
-                                    value={String(dimValue ?? '')}
-                                    style={{ width: Math.min(240, Math.max(64, String(dimValue ?? '').length * 9 + 28)) }}
-                                    placeholder={chinese ? '维度列名' : 'Dimension column'}
-                                    onChange={(event) => {
+                                    className="min-w-[120px]"
+                                    popupMatchSelectWidth={false}
+                                    value={String(dimValue ?? '') || undefined}
+                                    placeholder={chinese ? '选择维度列' : 'Select dimension column'}
+                                    options={dimensionOptions(dimValue, dimensionIndex)}
+                                    notFoundContent={chinese ? '暂无可选列，请先调试查询' : 'No columns yet. Run debug first.'}
+                                    onChange={(value) => {
                                       const current = Array.isArray(form.getFieldValue(dimensionPath)) ? [...form.getFieldValue(dimensionPath)] : [];
-                                      current[dimensionIndex] = event.target.value;
+                                      current[dimensionIndex] = value ?? '';
                                       form.setFieldValue(dimensionPath, current);
                                     }}
                                   />
@@ -906,8 +924,9 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                             ? metricFields.map((field, index) => ({ ...field, metricIndex: index, dimensionOnly: false }))
                             : [{ key: 'dimension-only', name: -1, metricIndex: 0, dimensionOnly: true }];
                           return (
+                            <div className="max-w-full overflow-hidden rounded-md border border-[var(--color-border-1)]">
                             <Table
-                              size="middle"
+                              size="small"
                               pagination={false}
                               rowKey="key"
                               dataSource={rows}
@@ -1028,6 +1047,7 @@ const SqlCollectEditor = ({ pluginId }: SqlCollectEditorProps) => {
                                 }
                               ]}
                             />
+                            </div>
                           );
                         }}
                       </Form.List>
@@ -1252,7 +1272,10 @@ const DebugResultBlock = ({
   return (
     <div className="mt-3 max-w-full rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
       <div className="flex items-center justify-between gap-3">
-        <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
+        <div className="flex items-center gap-2">
+          <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
+          <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
+        </div>
         {action}
       </div>
       {result ? (

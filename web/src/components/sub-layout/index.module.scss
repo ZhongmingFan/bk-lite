@@ -27,6 +27,9 @@
       &:hover {
         background: var(--color-components-side-nav-hover-bg);
       }
+      &:global(#sql-query-list-slot):hover {
+        background: transparent;
+      }
       &.active {
         color: var(--color-components-side-nav-text-active);
         background: var(--color-components-side-nav-text-active-bg);

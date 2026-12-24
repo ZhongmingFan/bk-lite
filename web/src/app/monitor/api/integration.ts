@@ -339,6 +339,9 @@ const useIntegrationApi = () => {
       createCustomTemplate: async (data: Record<string, any>) => {
         return await post(`/monitor/api/monitor_plugin/`, data);
       },
+      getCustomTemplate: async (id: React.Key) => {
+        return await get(`/monitor/api/monitor_plugin/${String(id)}/`);
+      },
       updateCustomTemplate: async (id: React.Key, data: Record<string, any>) => {
         return await put(`/monitor/api/monitor_plugin/${String(id)}/`, data);
       },
@@ -382,6 +385,18 @@ const useIntegrationApi = () => {
         data: { content: string }
       ): Promise<SnmpCollectTemplateDoc> => {
         return await put(`/monitor/api/monitor_plugin/${String(pluginId)}/collect_template/`, data);
+      },
+      getSqlCollectTemplate: async (pluginId: React.Key) => {
+        return await get(`/monitor/api/monitor_plugin/${String(pluginId)}/collect_template/`);
+      },
+      updateSqlCollectTemplate: async (pluginId: React.Key, data: Record<string, any>) => {
+        return await put(`/monitor/api/monitor_plugin/${String(pluginId)}/collect_template/`, data);
+      },
+      getSqlDebugTargets: async (pluginId: React.Key) => {
+        return await get(`/monitor/api/monitor_plugin/${String(pluginId)}/sql_debug_targets/`);
+      },
+      debugSqlQuery: async (pluginId: React.Key, data: Record<string, any>) => {
+        return await post(`/monitor/api/monitor_plugin/${String(pluginId)}/sql_debug/`, data);
       },
       getInstanceListByPrimaryObject: async (
         params: {

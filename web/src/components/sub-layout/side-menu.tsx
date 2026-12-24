@@ -73,11 +73,12 @@ const SideMenu: React.FC<SideMenuProps> = ({
   };
 
   const renderMenuList = (listPaddingClass = 'p-3') => (
-    <ul className={`space-y-0.5 ${listPaddingClass}`}>
+    <ul className={`flex min-h-0 flex-1 flex-col space-y-0.5 ${listPaddingClass}`}>
       {menuItems.map((item) => {
         const active = isActive(item.url, item.name);
         return (
-          <li key={item.url} className={`rounded-md ${active ? sideMenuStyle.active : ''}`}>
+          <React.Fragment key={item.url}>
+          <li className={`rounded-md ${active ? sideMenuStyle.active : ''}`}>
             <Link
               href={buildUrlWithParams(item.url)}
               className={`group flex h-8 items-center rounded-md px-3 py-1.5 text-sm leading-5 transition-colors ${
@@ -88,6 +89,12 @@ const SideMenu: React.FC<SideMenuProps> = ({
               {item.title}
             </Link>
           </li>
+          {item.url === '/monitor/integration/list/detail/collect' &&
+          (pathname || '').startsWith('/monitor/integration/list/detail/collect') &&
+          searchParams.get('template_type') === 'sql' ? (
+            <li id="sql-query-list-slot" className="flex min-h-0 flex-1 list-none flex-col" />
+          ) : null}
+          </React.Fragment>
         );
       })}
     </ul>
@@ -132,7 +139,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
           {children}
         </div>
       )}
-      <nav className={`relative min-h-0 flex-1 rounded-md ${sideMenuStyle.nav}`}>
+      <nav className={`relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-md pb-12 ${sideMenuStyle.nav}`}>
         {renderMenuList('p-3')}
         {showProgress ? taskProgressComponent : null}
         {backButton}

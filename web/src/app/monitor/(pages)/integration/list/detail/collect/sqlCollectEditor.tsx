@@ -1292,30 +1292,28 @@ const DebugResultBlock = ({
   const duration = result?.duration_ms == null ? '' : `${Math.round(Number(result.duration_ms))} ms`;
   return (
     <div className="mt-3 max-w-full rounded-md bg-[var(--color-fill-1,#fafafa)] p-3">
-      <div className={`flex items-center justify-between gap-3 ${result ? 'mb-2' : ''}`}>
+      <div className="flex items-center justify-between gap-3">
         <div className="text-[14px] font-medium">{t('monitor.integrations.sqlDebugResult')}</div>
-        <div className="flex flex-none items-center gap-3">
-        {result ? (stale ? (
-          <span className="text-[13px] text-[#faad14]">{t('monitor.integrations.sqlDebugStale')}</span>
+        {action}
+      </div>
+      {result ? (
+        <div className="mt-2 text-[13px]">
+        {stale ? (
+          <span className="text-[#faad14]">{t('monitor.integrations.sqlDebugStale')}</span>
         ) : result.success ? (
-          <span className="text-[13px] text-[#1ac44a]">
+          <span className="text-[#1ac44a]">
             {t('monitor.integrations.sqlDebugSuccess')}
             {duration ? ` · ${t('monitor.integrations.sqlDebugDuration')} ${duration}` : ''}
             {` · ${t('monitor.integrations.sqlDebugRows')} ${result.row_count ?? rows.length} ${t('monitor.integrations.sqlDebugRowUnit')}`}
           </span>
         ) : (
-          <span className="text-[13px] text-[#ff4d4f]">{t('monitor.integrations.sqlDebugFailed')}</span>
-        )) : null}
-        {action}
+          <span className="text-[#ff4d4f]">{t('monitor.integrations.sqlDebugFailed')}</span>
+        )}
         </div>
-      </div>
+      ) : null}
       {result ? (
-      <div className="max-h-[320px] max-w-full overflow-auto">
-      {stale ? (
-        <div className="rounded-md bg-[#fffbe6] px-3 py-2 text-[13px] text-[#ad6800]">
-          {t('monitor.integrations.sqlDebugStale')}
-        </div>
-      ) : !result.success ? (
+      <div className="mt-3 max-h-[320px] max-w-full overflow-auto">
+      {stale ? null : !result.success ? (
         <div className="rounded-md border border-[#ffccc7] bg-[#fff2f0] px-3 py-2">
           {errorTitle(result.error_type) ? (
             <div className="font-medium text-[#ff4d4f]">{errorTitle(result.error_type)}</div>
@@ -1329,7 +1327,7 @@ const DebugResultBlock = ({
           ) : (
             <div className="mb-2 text-[12px] text-[var(--color-text-3)]">{t('monitor.integrations.sqlDebugPickHint')}</div>
           )}
-          <div className="mb-3 flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
             {columns.map((column) => {
               const dimension = labels.includes(column);
               const value = values.includes(column);
@@ -1359,7 +1357,7 @@ const DebugResultBlock = ({
             })}
           </div>
           {columns.length ? (
-            <div className="max-w-full overflow-x-auto">
+            <div className="mt-4 max-w-full overflow-x-auto">
             <Table
               size="small"
               pagination={false}

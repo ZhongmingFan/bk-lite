@@ -1,0 +1,477 @@
+"""自定义 SQL 模版：查询与列映射生成 SQL Exporter collector，Telegraf 只抓取。"""
+
+import json
+import re
+
+from django.db import transaction
+
+from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
+from apps.monitor.models import CollectConfig, MonitorPlugin, MonitorPluginConfigTemplate, MonitorPluginUITemplate
+from apps.monitor.models.monitor_metrics import Metric, MetricGroup
+from apps.monitor.utils.instance_id_keys import resolve_metric_instance_id_keys
+
+SQL_TEMPLATE_TYPE = "sql"
+SQL_COLLECTOR = "SQL-Exporter"
+SQL_DOCUMENT_TYPE = "sql_collect"
+SQL_OBJECT_UNSUPPORTED = "自定义 SQL 只支持 MySQL、SQL Server、Oracle 和 PostgreSQL。"
+
+# 监控对象 name（忽略大小写）到 SQL Exporter db_type、collect_type。
+_OBJECT_DB = {
+    "mysql": ("mysql", "mysql_sql"),
+    "mssql": ("mssql", "mssql_sql"),
+    "sqlserver": ("mssql", "mssql_sql"),
+    "oracle": ("oracle", "oracle_sql"),
+    "postgres": ("postgres", "postgres_sql"),
+    "postgresql": ("postgres", "postgres_sql"),
+}
+_UPPERCASE_COLUMNS = {"oracle"}
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+_METRIC_TYPES = {"gauge", "counter"}
+# SQL Exporter 自身输出这些指标，同名会在 exporter 注册时冲突。
+_RESERVED_METRIC_IDS = {"up", "scrape_duration_seconds", "scrape_errors_total"}
+
+_UP_UNIT = json.dumps(
+    [{"name": "异常", "id": 0, "color": "#ff4d4f"}, {"name": "正常", "id": 1, "color": "#1ac44a"}],
+    ensure_ascii=False,
+)
+
+# metric_version=2 把 Prometheus 指标名放进 field。指标网关再按 Prometheus 格式写入，
+# VictoriaMetrics 里的查询名就是指标标识，不再带 gauge/counter。
+CHILD_TEMPLATE = """[[inputs.prometheus]]
+    startup_error_behavior = "retry"
+    metric_version = 2
+    urls = ["http://127.0.0.1:${LISTEN_PORT__{{ config_id }}}/metrics"]
+    interval = "{{ interval }}s"
+    timeout = "{{ ENV_SCRAPE_TIMEOUT | default('5s', true) }}"
+    [inputs.prometheus.tags]
+        instance_id = "{{ instance_id }}"
+        instance_type = "{{ instance_type }}"
+        collect_type = "{{ collect_type }}"
+        config_type = "{{ type }}"
+        plugin_id = "{{ plugin_id }}"
+"""
+
+
+def db_for_object(monitor_object):
+    name = str(getattr(monitor_object, "name", "") or "").strip().lower()
+    found = _OBJECT_DB.get(name)
+    if found is None:
+        raise BaseAppException(SQL_OBJECT_UNSUPPORTED)
+    return found
+
+
+def _ident(value, label):
+    text = str(value or "").strip()
+    if not _IDENT.match(text):
+        raise BaseAppException(f"{label}不合法：{text or '空'}")
+    return text
+
+
+def _sql_text(value):
+    text = str(value or "").strip()
+    if not text:
+        raise BaseAppException("查询不能为空")
+    body = text[:-1].strip() if text.endswith(";") else text
+    if ";" in body:
+        raise BaseAppException("一条查询只写一条 SQL")
+    if "{{" in text or "{%" in text or "{#" in text:
+        raise BaseAppException("查询不能包含模板标记")
+    return body
+
+
+def _label_list(raw, upper):
+    labels = []
+    for column in raw or []:
+        name = _ident(column, "标签列").upper() if upper else _ident(column, "标签列")
+        labels.append(name)
+    return labels
+
+
+def metric_label_columns(query, metric):
+    """指标自己的维度列。指标没有维度字段（旧数据）时才用查询级 label_columns；明确保存的空维度不回退。"""
+    own = metric.get("label_columns") if isinstance(metric, dict) else None
+    if own is not None:
+        return list(own) if isinstance(own, list) else []
+    return list(query.get("label_columns") or [])
+
+
+def normalize_collect_document(db_type, payload):
+    """校验并规范化采集定义。Oracle 列名转为大写，与未加引号的返回列一致。"""
+    if not isinstance(payload, dict):
+        raise BaseAppException("采集定义必须是对象")
+    raw_queries = payload.get("queries")
+    if not isinstance(raw_queries, list):
+        raise BaseAppException("queries 必须是数组")
+    upper = db_type in _UPPERCASE_COLUMNS
+    queries = []
+    seen_query = set()
+    seen_metric = set()
+    for item in raw_queries:
+        if not isinstance(item, dict):
+            raise BaseAppException("查询必须是对象")
+        query_id = _ident(item.get("query_id"), "查询标识")
+        if query_id in seen_query:
+            raise BaseAppException(f"查询标识重复：{query_id}")
+        seen_query.add(query_id)
+        labels = _label_list(item.get("label_columns"), upper)
+        metrics = []
+        for metric in item.get("metrics") or []:
+            if not isinstance(metric, dict):
+                raise BaseAppException("指标必须是对象")
+            metric_id = _ident(metric.get("metric_id"), "指标标识")
+            if metric_id in _RESERVED_METRIC_IDS:
+                raise BaseAppException(f"指标标识 {metric_id} 是 SQL Exporter 自带指标，请换一个")
+            if metric_id in seen_metric:
+                raise BaseAppException(f"指标标识重复：{metric_id}")
+            seen_metric.add(metric_id)
+            metric_type = str(metric.get("metric_type") or "gauge").strip().lower()
+            if metric_type not in _METRIC_TYPES:
+                raise BaseAppException(f"指标类型只支持 gauge 或 counter：{metric_id}")
+            value_column = _ident(metric.get("value_column"), "数值列")
+            if upper:
+                value_column = value_column.upper()
+            display_name = str(metric.get("display_name") or metric_id).strip() or metric_id
+            help_text = str(metric.get("help") or display_name).strip() or display_name
+            own_labels = metric.get("label_columns")
+            metric_labels = labels if own_labels is None else _label_list(own_labels, upper)
+            metrics.append(
+                {
+                    "label_columns": metric_labels,
+                    "metric_id": metric_id,
+                    "value_column": value_column,
+                    "metric_type": metric_type,
+                    "display_name": display_name,
+                    "help": help_text,
+                    "unit": str(metric.get("unit") or "").strip() or "none",
+                }
+            )
+        if not metrics:
+            raise BaseAppException(f"查询 {query_id} 至少要有一个指标")
+        queries.append(
+            {
+                "query_id": query_id,
+                "sql": _sql_text(item.get("sql")),
+                "label_columns": labels,
+                "metrics": metrics,
+            }
+        )
+    return {"db_type": db_type, "queries": queries}
+
+
+def render_collector(document) -> str:
+    """WeOps 扁平 collector 文件。连接信息不在这里，走 SQL_EXPORTER_* 环境变量。"""
+    lines = [f"db_type: {document['db_type']}", "collector_name: custom_sql", "metrics:"]
+    if not document["queries"]:
+        lines.append("  []")
+    for query in document["queries"]:
+        for metric in query["metrics"]:
+            lines += [
+                f"  - metric_name: {metric['metric_id']}",
+                f"    type: {metric['metric_type']}",
+                f"    help: {json.dumps(metric['help'], ensure_ascii=False)}",
+                f"    key_labels: {json.dumps(metric_label_columns(query, metric), ensure_ascii=False)}",
+                f"    values: [{metric['value_column']}]",
+                f"    query_ref: {query['query_id']}",
+            ]
+    lines.append("queries:")
+    if not document["queries"]:
+        lines.append("  []")
+    for query in document["queries"]:
+        lines += [f"  - query_name: {query['query_id']}", "    query: |"]
+        lines += [f"      {line}" for line in query["sql"].splitlines() or [""]]
+    return "\n".join(lines) + "\n"
+
+
+def _env_on_edit(env_name: str) -> dict:
+    return {"origin_path": f"child.env_config.{env_name}__{{{{config_id}}}}"}
+
+
+_NUMBER_PROPS = {"min": 1, "precision": 0}
+_INSTANCE_NAME_FROM_ADDRESS = {
+    "type": "combine",
+    "source_fields": ["ENV_SQL_EXPORTER_HOST", "ENV_SQL_EXPORTER_PORT"],
+    "target_field": "instance_name",
+    "separator": ":",
+}
+
+
+def _ui_template(monitor_object, collect_type, db_type) -> dict:
+    """接入页按 table_columns 生成实例行（含节点），form_fields 是整批共用的表单；编辑页只渲染 form_fields。"""
+    db_label, db_label_en = ("服务名", "Service Name") if db_type == "oracle" else ("数据库", "Database")
+    instance_fields = [
+        {"name": "ENV_SQL_EXPORTER_HOST", "label": "数据库主机", "label_en": "Database host", "type": "input", "required": True},
+        {
+            "name": "ENV_SQL_EXPORTER_PORT",
+            "label": "数据库端口",
+            "label_en": "Database port",
+            "type": "inputNumber",
+            "required": True,
+            "widget_props": _NUMBER_PROPS,
+        },
+        {"name": "ENV_SQL_EXPORTER_DB_NAME", "label": db_label, "label_en": db_label_en, "type": "input", "required": True},
+        {
+            "name": "ENV_LISTEN_PORT",
+            "label": "采集端口",
+            "label_en": "Collector port",
+            "type": "inputNumber",
+            "required": True,
+            "description": "SQL Exporter 在采集节点上的本地端口，与数据库端口不同，同一节点上的实例不能共用。",
+            "description_en": "Local SQL Exporter port on the collector node. It differs from the database port and must be unique per node.",
+            "widget_props": _NUMBER_PROPS,
+        },
+    ]
+    form_fields = [
+        {
+            "name": "ENV_SQL_EXPORTER_USER",
+            "label": "用户名",
+            "label_en": "Username",
+            "type": "input",
+            "required": True,
+            "description": "建议使用只读账号，只授予查询用到的对象的读权限。",
+            "description_en": "Use a read-only account limited to the objects your queries read.",
+            "transform_on_edit": _env_on_edit("SQL_EXPORTER_USER"),
+        },
+        {
+            "name": "ENV_SQL_EXPORTER_PASS",
+            "label": "密码",
+            "label_en": "Password",
+            "type": "password",
+            "required": True,
+            "transform_on_edit": _env_on_edit("SQL_EXPORTER_PASS"),
+        },
+        {
+            "name": "ENV_SCRAPE_TIMEOUT",
+            "label": "查询超时",
+            "label_en": "Query Timeout",
+            "type": "inputNumber",
+            "required": True,
+            "default_value": 5,
+            "description": "一次采集中全部查询的超时时间（秒）。",
+            "description_en": "Timeout for all queries in one collection, in seconds.",
+            "widget_props": {**_NUMBER_PROPS, "addonAfter": "s"},
+            "transform_on_create": {"suffix": "s"},
+            "transform_on_edit": {
+                **_env_on_edit("SCRAPE_TIMEOUT"),
+                "to_form": {"regex": "^(\\d+)s$", "type": "number"},
+                "to_api": {"suffix": "s"},
+            },
+        },
+        {
+            "name": "interval",
+            "label": "采集间隔",
+            "label_en": "Interval",
+            "type": "inputNumber",
+            "required": True,
+            "default_value": 60,
+            "widget_props": {**_NUMBER_PROPS, "addonAfter": "s"},
+            "transform_on_edit": {
+                "origin_path": "child.content.config.interval",
+                "to_form": {"regex": "^(\\d+)s$"},
+                "to_api": {"suffix": "s"},
+            },
+        },
+        *[{**field, "visible_in": "edit", "transform_on_edit": _env_on_edit(field["name"].removeprefix("ENV_"))} for field in instance_fields],
+    ]
+    table_columns = [
+        {"name": "node_ids", "label": "节点", "label_en": "Node", "type": "select", "required": True, "enable_row_filter": False},
+        *[
+            {**field, "change_handler": _INSTANCE_NAME_FROM_ADDRESS} if field["name"] in _INSTANCE_NAME_FROM_ADDRESS["source_fields"] else field
+            for field in instance_fields
+        ],
+        {"name": "instance_name", "label": "实例名称", "label_en": "Instance Name", "type": "input", "required": True},
+        {"name": "group_ids", "label": "组", "label_en": "Group", "type": "group_select", "required": False},
+    ]
+    return {
+        "object_name": monitor_object.name,
+        "instance_type": monitor_object.name,
+        "collect_type": collect_type,
+        "config_type": [collect_type],
+        "collector": SQL_COLLECTOR,
+        "instance_id": "{{cloud_region}}_{{ENV_SQL_EXPORTER_HOST}}_{{ENV_SQL_EXPORTER_PORT}}",
+        "form_fields": form_fields,
+        "table_columns": table_columns,
+    }
+
+
+class CustomSqlPluginService:
+    @staticmethod
+    def document_for(plugin: MonitorPlugin) -> dict:
+        row = MonitorPluginConfigTemplate.objects.filter(plugin=plugin, type=SQL_DOCUMENT_TYPE, config_type="document", file_type="json").first()
+        if row is None or not (row.content or "").strip():
+            db_type, _collect_type = db_for_object(plugin.monitor_object.order_by("id").first())
+            return {"db_type": db_type, "queries": []}
+        document = json.loads(row.content)
+        for query in document.get("queries") or []:
+            if not isinstance(query, dict):
+                continue
+            for metric in query.get("metrics") or []:
+                if isinstance(metric, dict) and not str(metric.get("unit") or "").strip():
+                    metric["unit"] = "none"
+                if isinstance(metric, dict) and metric.get("label_columns") is None:
+                    metric["label_columns"] = list(query.get("label_columns") or [])
+        return document
+
+    @staticmethod
+    def render_collector_for_plugin(plugin: MonitorPlugin) -> str:
+        document = CustomSqlPluginService.document_for(plugin)
+        if not document.get("queries"):
+            raise ValidationAppException("自定义 SQL 还没有查询，请先在采集页保存")
+        return render_collector(document)
+
+    @staticmethod
+    def initialize_templates(plugin: MonitorPlugin):
+        monitor_object = plugin.monitor_object.all().order_by("id").first()
+        if monitor_object is None:
+            raise BaseAppException("自定义 SQL 模板必须绑定一个监控对象")
+        db_type, collect_type = db_for_object(monitor_object)
+        document = {"db_type": db_type, "queries": []}
+        with transaction.atomic():
+            plugin.collect_type = collect_type
+            plugin.collector = SQL_COLLECTOR
+            plugin.support_collect_detect = False
+            if _status_query_needs_refresh(plugin):
+                plugin.status_query = _status_query(plugin)
+            plugin.save(update_fields=["collect_type", "collector", "support_collect_detect", "status_query", "updated_at"])
+            MonitorPluginConfigTemplate.objects.update_or_create(
+                plugin=plugin,
+                type=collect_type,
+                config_type="child",
+                file_type="toml",
+                defaults={"content": CHILD_TEMPLATE},
+            )
+            MonitorPluginConfigTemplate.objects.update_or_create(
+                plugin=plugin,
+                type=collect_type,
+                config_type="base",
+                file_type="yaml",
+                defaults={"content": render_collector(document)},
+            )
+            MonitorPluginConfigTemplate.objects.update_or_create(
+                plugin=plugin,
+                type=SQL_DOCUMENT_TYPE,
+                config_type="document",
+                file_type="json",
+                defaults={"content": json.dumps(document, ensure_ascii=False)},
+            )
+            MonitorPluginUITemplate.objects.update_or_create(plugin=plugin, defaults={"content": _ui_template(monitor_object, collect_type, db_type)})
+            _sync_metrics(plugin, monitor_object, document)
+
+    @staticmethod
+    def update_collect(plugin: MonitorPlugin, payload) -> dict:
+        monitor_object = plugin.monitor_object.all().order_by("id").first()
+        if monitor_object is None:
+            raise BaseAppException("自定义 SQL 模板必须绑定一个监控对象")
+        db_type, collect_type = db_for_object(monitor_object)
+        document = normalize_collect_document(db_type, payload or {})
+        rendered = render_collector(document)
+        configs = list(CollectConfig.objects.filter(monitor_plugin=plugin, is_child=False, config_type=collect_type).order_by("id"))
+        if configs and not document["queries"]:
+            raise BaseAppException("已有实例在使用这个模版，至少保留一条查询")
+        # 保存只更新模板本身，不改已下发实例的采集配置；已下发实例由用户在资产页自行选择重新下发。
+        try:
+            with transaction.atomic():
+                MonitorPluginConfigTemplate.objects.update_or_create(
+                    plugin=plugin,
+                    type=SQL_DOCUMENT_TYPE,
+                    config_type="document",
+                    file_type="json",
+                    defaults={"content": json.dumps(document, ensure_ascii=False)},
+                )
+                MonitorPluginConfigTemplate.objects.update_or_create(
+                    plugin=plugin,
+                    type=collect_type,
+                    config_type="child",
+                    file_type="toml",
+                    defaults={"content": CHILD_TEMPLATE},
+                )
+                MonitorPluginConfigTemplate.objects.update_or_create(
+                    plugin=plugin,
+                    type=collect_type,
+                    config_type="base",
+                    file_type="yaml",
+                    defaults={"content": rendered},
+                )
+                if _status_query_needs_refresh(plugin):
+                    plugin.status_query = _status_query(plugin)
+                    plugin.save(update_fields=["status_query", "updated_at"])
+                _sync_metrics(plugin, monitor_object, document)
+        except BaseAppException:
+            raise
+        except Exception as exc:
+            raise BaseAppException(f"采集定义保存失败：{exc}") from exc
+        return {**document, "has_collect_task": bool(configs)}
+
+
+def _status_query(plugin) -> str:
+    return f"up{{plugin_id='{plugin.template_id}'}}"
+
+
+def _status_query_needs_refresh(plugin) -> bool:
+    current = (plugin.status_query or "").strip()
+    legacy = f"up_gauge{{plugin_id='{plugin.template_id}'}}"
+    return current in {"", legacy}
+
+
+def _series_name(metric) -> str:
+    # 入库名与 SQL Exporter 的 metric_name 相同。类型只写在 collector 的 type 字段。
+    return metric["metric_id"]
+
+
+def _metric_group(plugin, monitor_object, name, description, sort_order):
+    group, _created = MetricGroup.objects.update_or_create(
+        monitor_object=monitor_object,
+        monitor_plugin=plugin,
+        name=name,
+        defaults={"description": description, "is_pre": False, "sort_order": sort_order},
+    )
+    return group
+
+
+def _sync_metrics(plugin, monitor_object, document):
+    instance_id_keys = resolve_metric_instance_id_keys([], monitor_object.instance_id_keys, strict=False) or ["instance_id"]
+    base_group = _metric_group(plugin, monitor_object, "Base", "采集状态", 0)
+    kept = {"up"}
+    kept_groups = {"Base"}
+    Metric.objects.update_or_create(
+        monitor_object=monitor_object,
+        monitor_plugin=plugin,
+        name="up",
+        defaults={
+            "metric_group": base_group,
+            "display_name": "采集状态",
+            "query": "up{__$labels__}",
+            "unit": _UP_UNIT,
+            "data_type": "Enum",
+            "description": "SQL Exporter 与数据库的探测状态，0 表示失败，1 表示成功。",
+            "dimensions": [],
+            "instance_id_keys": instance_id_keys,
+            "is_pre": False,
+            "sort_order": 0,
+        },
+    )
+    for index, query in enumerate(document["queries"], start=1):
+        query_id = query["query_id"]
+        kept_groups.add(query_id)
+        group = base_group if query_id == "Base" else _metric_group(plugin, monitor_object, query_id, query_id, index)
+        for order, metric in enumerate(query["metrics"]):
+            name = _series_name(metric)
+            kept.add(name)
+            Metric.objects.update_or_create(
+                monitor_object=monitor_object,
+                monitor_plugin=plugin,
+                name=name,
+                defaults={
+                    "metric_group": group,
+                    "display_name": metric["display_name"],
+                    "query": f"{name}{{__$labels__}}",
+                    "unit": metric["unit"],
+                    "data_type": "Number",
+                    "description": metric["help"],
+                    "dimensions": [{"name": column, "description": column} for column in metric_label_columns(query, metric)],
+                    "instance_id_keys": instance_id_keys,
+                    "is_pre": False,
+                    "sort_order": order,
+                },
+            )
+    Metric.objects.filter(monitor_plugin=plugin, monitor_object=monitor_object).exclude(name__in=kept).delete()
+    MetricGroup.objects.filter(monitor_plugin=plugin, monitor_object=monitor_object).exclude(name__in=kept_groups).delete()

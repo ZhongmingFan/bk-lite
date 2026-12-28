@@ -90,6 +90,9 @@ class ParsedPack:
     # 上传流，没有落地文件，这里保持空串。apply() 靠这个字段按需重新打开 zip、
     # 逐个架构流式读取二进制，不再把所有架构的字节同时留在内存里（见 F1 修复说明）。
     source_path: str = ""
+    # SQL-Exporter 探针包可以不带 plugin/。这类包只更新采集器二进制和导入版本，
+    # 不创建或覆盖监控插件，避免集成列表出现固定的 SQL-Exporter 卡片。
+    collector_only: bool = False
 
 
 def _format_mb(num_bytes: int) -> str:
@@ -500,6 +503,18 @@ def _load_plugin_jsons(
     return metrics_data, ui_data, metrics_bytes, ui_bytes
 
 
+SQL_EXPORTER_COLLECTOR = "SQL-Exporter"
+PLUGIN_METRICS_PATH = "plugin/metrics.json"
+PLUGIN_UI_PATH = "plugin/ui.json"
+
+
+def _is_sql_exporter_collector_only(collector: str, names: set[str]) -> bool:
+    """SQL-Exporter 包同时缺少 plugin/metrics.json 与 plugin/ui.json 时，按仅采集器包处理。"""
+    if collector != SQL_EXPORTER_COLLECTOR:
+        return False
+    return PLUGIN_METRICS_PATH not in names and PLUGIN_UI_PATH not in names
+
+
 def _load_template_spec(spec, contents: dict[str, bytes], issues: list[PackIssue]) -> TemplateSpec | None:
     if not spec:
         return None
@@ -607,22 +622,29 @@ def _parse_open_zip(zf: zipfile.ZipFile, compressed_size: int, issues: list[Pack
     if not isinstance(files_block, dict):
         issues.append(issue(MANIFEST_FIELD, "files 必须是对象。", details={"field": "files"}))
         files_block = {}
+    pack_names = set(contents) | artifact_names
+    collector_only = _is_sql_exporter_collector_only(collector, pack_names)
     metrics_path, metrics_hash = _declared_file_entry(files_block.get("metrics"), "plugin/metrics.json")
     ui_path, ui_hash = _declared_file_entry(files_block.get("ui"), "plugin/ui.json")
     child_spec = files_block.get("child_template")
     base_spec = files_block.get("base_template")
-    declared = {"manifest.json", metrics_path, ui_path}
+    declared = {"manifest.json"}
+    if not collector_only:
+        declared.update({metrics_path, ui_path})
     _declare_template_files(child_spec, base_spec, declared, issues)
     artifact_specs = _parse_artifact_specs(manifest.get("artifacts") or [], declared, issues)
-    _report_undeclared_and_layout(set(contents) | artifact_names, declared, issues)
+    _report_undeclared_and_layout(pack_names, declared, issues)
 
     identity_errors = {PACK_LAYOUT_INVALID, MANIFEST_FIELD, MANIFEST_SCHEMA, ARCH_INVALID}
     if any(item.code in identity_errors and item.level == LEVEL_ERROR for item in issues) and not collector:
         return issues, None
 
-    metrics_data, ui_data, metrics_bytes, ui_bytes = _load_plugin_jsons(
-        contents, metrics_path, metrics_hash, ui_path, ui_hash, collector, collect_type, issues
-    )
+    if collector_only:
+        metrics_data, ui_data, metrics_bytes, ui_bytes = {}, {}, None, None
+    else:
+        metrics_data, ui_data, metrics_bytes, ui_bytes = _load_plugin_jsons(
+            contents, metrics_path, metrics_hash, ui_path, ui_hash, collector, collect_type, issues
+        )
     child_template = _load_template_spec(child_spec, contents, issues)
     base_template = _load_template_spec(base_spec, contents, issues)
     loaded_artifacts = _load_artifact_binaries(zf, prefix, artifact_specs, issues)
@@ -644,6 +666,7 @@ def _parse_open_zip(zf: zipfile.ZipFile, compressed_size: int, issues: list[Pack
         artifacts=loaded_artifacts,
         files=contents,
         wrapping_prefix=prefix,
+        collector_only=collector_only,
     )
 
 

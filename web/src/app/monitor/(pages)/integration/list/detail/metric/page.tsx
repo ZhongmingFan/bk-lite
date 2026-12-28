@@ -43,6 +43,7 @@ import {
 import { isCustomPluginTemplate } from '@/app/monitor/utils/pluginSourceBadge';
 import ObjectIcon from '@/app/monitor/components/objectIcon';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { SQL_EDIT_QUERY_STORAGE_PREFIX } from '../collect/sqlCollectEditor';
 import Permission from '@/components/permission';
 import {
   needsTagsEntry,
@@ -167,6 +168,8 @@ const Configure = () => {
     updateMonitorMetrics,
     deleteMonitorMetrics,
     deleteMetricsGroup,
+    getCustomTemplate,
+    getSqlCollectTemplate,
     batchUpdateMonitorMetrics,
     exportMonitorMetrics
   } = useIntegrationApi();
@@ -208,6 +211,7 @@ const Configure = () => {
   const metricCatalogAbortRef = useRef<AbortController | null>(null);
   const scriptMetricDraftConsumedRef = useRef(false);
   const [catalogReady, setCatalogReady] = useState(false);
+  const [sqlMetricQueries, setSqlMetricQueries] = useState<Record<string, string>>({});
   const [batchEditing, setBatchEditing] = useState(false);
   const [batchSaving, setBatchSaving] = useState(false);
   const [inlineDrafts, setInlineDrafts] = useState<
@@ -291,6 +295,22 @@ const Configure = () => {
   };
 
   useEffect(() => {
+    if (templateType !== 'sql' || !pluginID) return;
+    getSqlCollectTemplate(pluginID)
+      .then((data: any) => {
+        const mapping: Record<string, string> = {};
+        (data?.queries || []).forEach((query: any) => {
+          (query?.metrics || []).forEach((metric: any) => {
+            const metricId = String(metric?.metric_id || '').trim();
+            if (metricId && query?.query_id) mapping[metricId] = String(query.query_id);
+          });
+        });
+        setSqlMetricQueries(mapping);
+      })
+      .catch(() => setSqlMetricQueries({}));
+  }, [templateType, pluginID]);
+
+  useEffect(() => {
     if (isLoading) return;
     getObjects();
   }, [isLoading, enableIfmib]);
@@ -323,13 +343,37 @@ const Configure = () => {
       } else {
         setShowTabs(false);
         _objId = groupId || '';
+        if (!_objId && pluginID) {
+          // URL 没有 id 时，用插件绑定的监控对象，避免发出 monitor_object_id=0。
+          const plugin = await getCustomTemplate(pluginID);
+          const bound = Array.isArray(plugin?.monitor_object) ? plugin.monitor_object[0] : plugin?.monitor_object;
+          const resolved = bound ?? plugin?.parent_monitor_object;
+          _objId = resolved != null && Number(resolved) > 0 ? String(resolved) : '';
+        }
       }
       setActiveTab(_objId);
+      if (!_objId) {
+        setLoading(false);
+        setCatalogReady(true);
+        return;
+      }
       getInitData(_objId);
     } catch {
       setLoading(false);
       setCatalogReady(true);
     }
+  };
+
+  const openSqlQuery = (metricName: string) => {
+    const queryId = sqlMetricQueries[metricName];
+    if (!queryId) return;
+    try {
+      sessionStorage.setItem(`${SQL_EDIT_QUERY_STORAGE_PREFIX}${pluginID}`, queryId);
+    } catch {
+      // 忽略存储失败，采集页会默认选中第一条。
+    }
+    const params = new URLSearchParams(searchParams.toString());
+    router.push(`/monitor/integration/list/detail/collect?${params.toString()}`);
   };
 
   const handleDeleteConfirm = async (row: MetricItem) => {
@@ -1470,14 +1514,14 @@ const Configure = () => {
       key: 'action',
       dataIndex: 'action',
       fixed: 'right',
-      width: 110,
+      width: templateType === 'sql' ? 240 : 110,
       render: (_, record) => {
         return record.is_pre ? (
           <Button type="link" onClick={() => openMetricModal('view', record)}>
             {t('common.view')}
           </Button>
         ) : (
-          <>
+          <div className={templateType === 'sql' ? 'flex items-center whitespace-nowrap' : undefined}>
             <Permission
               requiredPermissions={['Edit Metric']}
               className="mr-[10px]"
@@ -1489,6 +1533,13 @@ const Configure = () => {
                 {t('common.edit')}
               </Button>
             </Permission>
+            {templateType === 'sql' && sqlMetricQueries[String(record.name || '')] ? (
+              <Permission requiredPermissions={['Edit Metric']} className="mr-[10px]">
+                <Button type="link" onClick={() => openSqlQuery(String(record.name || ''))}>
+                  {t('monitor.integrations.sqlEditQuery')}
+                </Button>
+              </Permission>
+            ) : null}
             <Permission requiredPermissions={['Delete Metric']}>
               <Popconfirm
                 title={t('common.deleteTitle')}
@@ -1501,7 +1552,7 @@ const Configure = () => {
                 <Button type="link">{t('common.delete')}</Button>
               </Popconfirm>
             </Permission>
-          </>
+          </div>
         );
       }
     }
